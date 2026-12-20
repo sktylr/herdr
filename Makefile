@@ -4,7 +4,7 @@ RELEASE_DIR = $(if $(CARGO_TARGET_DIR),$(CARGO_TARGET_DIR),target)/release
 .PHONY: build test lint install
 
 build:
-	just build
+	HERDR_SOURCE_FORK=1 just build
 
 test:
 	just test

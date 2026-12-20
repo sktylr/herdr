@@ -25,6 +25,8 @@ use serde::{Deserialize, Deserializer};
 const STABLE_UPDATE_MANIFEST_URL: &str = "https://herdr.dev/latest.json";
 const PREVIEW_UPDATE_MANIFEST_URL: &str = "https://herdr.dev/preview.json";
 const HOMEBREW_FORMULA_API_URL: &str = "https://formulae.brew.sh/api/formula/herdr.json";
+const SOURCE_FORK_UPDATE_COMMAND: &str = "make install";
+const SOURCE_FORK_UPDATE_GUIDANCE: &str = "On the machine running Herdr, follow the upstream sync steps in the fork checkout's FORK.md and run `make install` from that checkout. Restart the Herdr server when ready to apply the update.";
 const HERDR_UPDATE_COMMAND: &str = "herdr update";
 const HOMEBREW_UPDATE_COMMAND: &str = "brew update && brew upgrade herdr";
 const MISE_UPDATE_COMMAND: &str = "mise upgrade herdr";
@@ -1161,7 +1163,14 @@ pub(crate) fn parse_self_update_args(args: &[String]) -> Result<SelfUpdateOption
         match arg.as_str() {
             "--handoff" => options.live_handoff = true,
             "--help" | "-h" => {
-                return Err("usage: herdr update [--handoff]".to_string());
+                let usage = if crate::build_info::is_source_fork() {
+                    "usage: herdr update
+
+Show source upgrade instructions for this fork."
+                } else {
+                    "usage: herdr update [--handoff]"
+                };
+                return Err(usage.to_string());
             }
             _ => return Err(format!("unknown update option: {arg}")),
         }
@@ -1929,7 +1938,9 @@ fn print_running_session_update_outcomes(
 // ---------------------------------------------------------------------------
 
 pub(crate) fn update_install_command() -> &'static str {
-    if is_homebrew_managed_install() {
+    if crate::build_info::is_source_fork() {
+        SOURCE_FORK_UPDATE_COMMAND
+    } else if is_homebrew_managed_install() {
         HOMEBREW_UPDATE_COMMAND
     } else if is_mise_managed_install() {
         MISE_UPDATE_COMMAND
@@ -1942,6 +1953,7 @@ pub(crate) fn update_install_command() -> &'static str {
 
 pub(crate) fn update_install_instruction(install_command: &str) -> String {
     match install_command {
+        SOURCE_FORK_UPDATE_COMMAND => SOURCE_FORK_UPDATE_GUIDANCE.to_string(),
         HERDR_UPDATE_COMMAND => {
             "detach, run `herdr update`, then run Herdr again to reconnect".to_string()
         }
@@ -1993,7 +2005,9 @@ pub(crate) fn preview_channel_rejection_for_current_install() -> Option<&'static
 
 pub(crate) fn package_manager_channel_update_guidance_for_current_install() -> Option<&'static str>
 {
-    if is_homebrew_managed_install() {
+    if crate::build_info::is_source_fork() {
+        Some(SOURCE_FORK_UPDATE_GUIDANCE)
+    } else if is_homebrew_managed_install() {
         Some("Use `brew update && brew upgrade herdr` to update Homebrew installs.")
     } else if is_mise_managed_install() {
         Some("Use `mise upgrade herdr` to update mise installs.")
@@ -2181,6 +2195,12 @@ fn preserve_preview_channel_for_install(
 
 /// Manual self-update command (`herdr update`).
 pub fn self_update(options: SelfUpdateOptions) -> Result<Version, String> {
+    if crate::build_info::is_source_fork() {
+        return Err(format!(
+            "self-update is disabled for source builds of this fork. {SOURCE_FORK_UPDATE_GUIDANCE}"
+        ));
+    }
+
     let channel = UpdateChannel::configured();
 
     if is_homebrew_managed_install() {
@@ -2447,27 +2467,32 @@ pub fn auto_update(events: tokio::sync::mpsc::Sender<crate::events::AppEvent>) {
         return;
     }
 
-    let configured_channel = UpdateChannel::configured();
-    if is_homebrew_managed_install() {
-        if configured_channel == UpdateChannel::Preview {
+    if !crate::build_info::is_source_fork() {
+        let configured_channel = UpdateChannel::configured();
+        if is_homebrew_managed_install() {
+            if configured_channel == UpdateChannel::Preview {
+                crate::logging::update_check_failed(
+                    "preview channel is not available for Homebrew installs",
+                );
+                return;
+            }
+            auto_update_homebrew(events);
+            return;
+        }
+
+        if is_mise_managed_install() && configured_channel == UpdateChannel::Preview {
             crate::logging::update_check_failed(
-                "preview channel is not available for Homebrew installs",
+                "preview channel is not available for mise installs",
             );
             return;
         }
-        auto_update_homebrew(events);
-        return;
-    }
 
-    if is_mise_managed_install() && configured_channel == UpdateChannel::Preview {
-        crate::logging::update_check_failed("preview channel is not available for mise installs");
-        return;
-    }
-
-    let nix_managed_install = is_nix_managed_install();
-    if nix_managed_install && configured_channel == UpdateChannel::Preview {
-        crate::logging::update_check_failed("preview channel is not available for Nix installs");
-        return;
+        if is_nix_managed_install() && configured_channel == UpdateChannel::Preview {
+            crate::logging::update_check_failed(
+                "preview channel is not available for Nix installs",
+            );
+            return;
+        }
     }
 
     let release = match check_latest() {
@@ -3257,6 +3282,20 @@ mod tests {
             update_install_instruction(MISE_UPDATE_COMMAND),
             "detach, run `mise upgrade herdr`, then run Herdr again to reconnect"
         );
+
+        if crate::build_info::is_source_fork() {
+            assert_eq!(update_install_command(), SOURCE_FORK_UPDATE_COMMAND);
+            for live_handoff in [false, true] {
+                let error = self_update(SelfUpdateOptions { live_handoff }).unwrap_err();
+                assert!(error.starts_with("self-update is disabled"));
+                assert!(error.ends_with(SOURCE_FORK_UPDATE_GUIDANCE));
+            }
+        }
+        let instruction = update_install_instruction(SOURCE_FORK_UPDATE_COMMAND);
+        assert!(instruction.contains("upstream sync steps"));
+        assert!(instruction.contains("FORK.md"));
+        assert!(instruction.contains("`make install`"));
+        assert!(instruction.contains("Restart the Herdr server"));
     }
 
     #[test]
