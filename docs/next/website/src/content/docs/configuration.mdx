@@ -38,6 +38,37 @@ Herdr shows first-run setup when `onboarding` is missing or true. Continuing fro
 onboarding = false
 ```
 
+To keep personal and work settings in separate files, put a top-level
+`config_file` array in `config.toml` before any table headers.
+
+```toml
+config_file = ["config.personal.toml", "config.work.toml"]
+```
+
+Put your shared settings in `config.personal.toml` and the work-specific
+settings in `config.work.toml`. Paths can be absolute or relative to
+`config.toml`. On a personal machine, include just `config.personal.toml`
+in the array. If your personal settings already live directly in
+`config.toml`, list only `config.work.toml`.
+
+For example, the work file can disable Herdr notifications.
+
+```toml
+[ui.toast]
+delivery = "off"
+```
+
+Herdr reads inline settings in `config.toml` first, then reads the listed
+files from left to right. Tables merge recursively. Later scalar and array
+values replace earlier ones, and omitted settings are inherited. Put the file
+references in `config.toml` only. If you already use `config_override`, that
+file is read last.
+
+Startup, reload, and `herdr config check` read the configured files. A missing,
+unreadable, or malformed file produces a config error. Relative paths in
+settings resolve from the directory containing `config.toml`. Saved settings
+go to `config.toml`, where a listed file can still take precedence over them.
+
 ## Reload config
 
 Reload a running server after editing `config.toml`:

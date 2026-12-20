@@ -127,10 +127,108 @@ pub(super) fn read_optional_config(path: &Path) -> std::io::Result<Option<String
     }
 }
 
+const CONFIG_FILE_KEY: &str = "config_file";
+const CONFIG_OVERRIDE_KEY: &str = "config_override";
+
+fn canonicalize_config_aliases(config: &mut toml::Table) {
+    for (section, canonical, alias) in [
+        ("advanced", "scrollback_limit_bytes", "scrollback_lines"),
+        ("keys", "zoom", "fullscreen"),
+    ] {
+        if let Some(table) = config.get_mut(section).and_then(toml::Value::as_table_mut) {
+            // Keep both spellings when a single file defines both, so serde can report it.
+            if !table.contains_key(canonical) {
+                if let Some(value) = table.remove(alias) {
+                    table.insert(canonical.to_string(), value);
+                }
+            }
+        }
+    }
+}
+
+fn merge_config_tables(base: &mut toml::Table, overrides: toml::Table) {
+    for (key, value) in overrides {
+        match (base.get_mut(&key), value) {
+            (Some(toml::Value::Table(base_table)), toml::Value::Table(override_table)) => {
+                merge_config_tables(base_table, override_table);
+            }
+            (_, value) => {
+                base.insert(key, value);
+            }
+        }
+    }
+}
+
+fn config_layer_path(path: &Path, key: &str, value: &toml::Value) -> Result<PathBuf, String> {
+    let Some(name) = value.as_str().filter(|name| !name.is_empty()) else {
+        return Err(format!(
+            "config parse error: {key} in {} must be a non-empty path string",
+            path.display()
+        ));
+    };
+    Ok(path.parent().unwrap_or_else(|| Path::new(".")).join(name))
+}
+
+fn read_config_layer(path: &Path, layer: &str) -> Result<toml::Table, String> {
+    let content = std::fs::read_to_string(path)
+        .map_err(|err| format!("config read error: {layer} file {}: {err}", path.display()))?;
+    let mut table = normalize_utf8_bom(&content)
+        .parse::<toml::Table>()
+        .map_err(|err| format!("config parse error: {layer} file {}: {err}", path.display()))?;
+    if let Some(key) = [CONFIG_FILE_KEY, CONFIG_OVERRIDE_KEY]
+        .into_iter()
+        .find(|key| table.contains_key(*key))
+    {
+        return Err(format!(
+            "config parse error: {key} is only allowed in the entry config (found in {})",
+            path.display()
+        ));
+    }
+    canonicalize_config_aliases(&mut table);
+    Ok(table)
+}
+
+fn read_effective_config(path: &Path) -> Result<Option<String>, String> {
+    let Some(content) =
+        read_optional_config(path).map_err(|err| format!("config read error: {err}"))?
+    else {
+        return Ok(None);
+    };
+    // Preserve the usual parser diagnostics and source locations for the entry file.
+    let Ok(mut entry) = content.parse::<toml::Table>() else {
+        return Ok(Some(content));
+    };
+    let files = entry.remove(CONFIG_FILE_KEY);
+    let legacy_override = entry.remove(CONFIG_OVERRIDE_KEY);
+    if files.is_none() && legacy_override.is_none() {
+        return Ok(Some(content));
+    }
+    canonicalize_config_aliases(&mut entry);
+    if let Some(files) = files {
+        let toml::Value::Array(files) = files else {
+            return Err(format!(
+                "config parse error: {CONFIG_FILE_KEY} in {} must be an array of paths",
+                path.display()
+            ));
+        };
+        for value in files {
+            let layer_path = config_layer_path(path, CONFIG_FILE_KEY, &value)?;
+            merge_config_tables(&mut entry, read_config_layer(&layer_path, "included")?);
+        }
+    }
+    if let Some(value) = legacy_override {
+        let layer_path = config_layer_path(path, CONFIG_OVERRIDE_KEY, &value)?;
+        merge_config_tables(&mut entry, read_config_layer(&layer_path, "override")?);
+    }
+    toml::to_string(&entry)
+        .map(Some)
+        .map_err(|err| format!("config parse error: could not merge config: {err}"))
+}
+
 impl Config {
     pub fn load() -> LoadedConfig {
         let path = config_path();
-        let content = match read_optional_config(&path) {
+        let content = match read_effective_config(&path) {
             Ok(Some(content)) => content,
             Ok(None) => {
                 return LoadedConfig {
@@ -140,10 +238,10 @@ impl Config {
                 };
             }
             Err(err) => {
-                warn!(err = %err, "config read error, using defaults");
+                warn!(err = %err, "could not load config, using defaults");
                 return LoadedConfig {
                     config: Self::default(),
-                    diagnostics: vec![format!("config read error: {err}; using defaults")],
+                    diagnostics: vec![format!("{err}; using defaults")],
                     invalid_sections: Vec::new(),
                 };
             }
@@ -244,7 +342,7 @@ pub fn config_diagnostic_summary(diagnostics: &[String]) -> Option<String> {
 
 pub fn load_live_config() -> Result<LoadedConfig, Vec<String>> {
     let path = config_path();
-    let content = match read_optional_config(&path) {
+    let content = match read_effective_config(&path) {
         Ok(Some(content)) => content,
         Ok(None) => {
             return Ok(LoadedConfig {
@@ -254,9 +352,7 @@ pub fn load_live_config() -> Result<LoadedConfig, Vec<String>> {
             });
         }
         Err(err) => {
-            return Err(vec![format!(
-                "config read error: {err}; keeping current config"
-            )]);
+            return Err(vec![format!("{err}; keeping current config")]);
         }
     };
     load_live_config_from_str(&content)
@@ -857,6 +953,124 @@ mod tests {
         assert_eq!(
             config_diagnostic_summary(&diagnostics).as_deref(),
             Some("config.toml invalid; keeping current config; herdr config check")
+        );
+    }
+
+    #[test]
+    fn config_loaders_layer_a_relative_override_and_report_override_errors() {
+        let _guard = crate::config::test_config_env_lock().lock().unwrap();
+        let dir =
+            std::env::temp_dir().join(format!("herdr-config-override-{}", std::process::id()));
+        let base = dir.join("config.toml");
+        let personal = dir.join("personal.toml");
+        let overrides = dir.join("work.toml");
+        std::fs::create_dir_all(&dir).unwrap();
+        let personal_settings = r#"
+[advanced]
+scrollback_lines = 12345
+[keys]
+zoom = "prefix+z"
+[server]
+headless_cols = 160
+headless_rows = 50
+[ui.sound]
+enabled = true
+[ui.toast]
+delivery = "herdr"
+"#;
+        std::fs::write(
+            &base,
+            format!("config_override = \"work.toml\"\n{personal_settings}"),
+        )
+        .unwrap();
+        std::fs::write(
+            &overrides,
+            r#"
+[advanced]
+scrollback_limit_bytes = 23456
+[keys]
+fullscreen = "prefix+shift+z"
+[server]
+headless_rows = 60
+[ui.toast]
+delivery = "off"
+"#,
+        )
+        .unwrap();
+
+        std::env::set_var(CONFIG_PATH_ENV_VAR, &base);
+        let startup = Config::load();
+        let reload = load_live_config();
+        std::fs::write(personal, personal_settings).unwrap();
+        std::fs::write(
+            &base,
+            "config_file = [\"personal.toml\", \"work.toml\"]\n\
+             [server]\nheadless_cols = 161\nheadless_rows = 55\n",
+        )
+        .unwrap();
+        let selected_startup = Config::load();
+        let selected_reload = load_live_config();
+        std::fs::write(
+            &overrides,
+            "[advanced]\nscrollback_lines = 12345\nscrollback_limit_bytes = 23456\n",
+        )
+        .unwrap();
+        let duplicate_alias = Config::load();
+        std::fs::write(&overrides, "config_file = [\"missing.toml\"]\n").unwrap();
+        let nested_override = load_live_config();
+        std::fs::remove_file(overrides).unwrap();
+        std::fs::write(&base, "config_override = \"work.toml\"\n").unwrap();
+        let missing_override = Config::load();
+        std::env::remove_var(CONFIG_PATH_ENV_VAR);
+        std::fs::remove_dir_all(dir).unwrap();
+
+        for loaded in [
+            startup,
+            reload.unwrap(),
+            selected_startup,
+            selected_reload.unwrap(),
+        ] {
+            assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+            assert_eq!(loaded.config.advanced.scrollback_limit_bytes, 23456);
+            assert_eq!(
+                loaded.config.keys.zoom,
+                crate::config::BindingConfig::one("prefix+shift+z")
+            );
+            assert_eq!(loaded.config.server.headless_cols, 160);
+            assert_eq!(loaded.config.server.headless_rows, 60);
+            assert!(loaded.config.ui.sound.enabled);
+            assert_eq!(
+                loaded.config.ui.toast.delivery,
+                super::super::ToastDelivery::Off
+            );
+        }
+        assert!(duplicate_alias
+            .diagnostics
+            .join("\n")
+            .contains("duplicate field"));
+        let nested_override = nested_override.unwrap_err().join("\n");
+        assert!(nested_override.contains("only allowed in the entry config"));
+        assert!(nested_override.contains("keeping current config"));
+        let missing_override = missing_override.diagnostics.join("\n");
+        assert!(missing_override.contains("config read error: override file"));
+        assert!(missing_override.contains("work.toml"));
+        assert!(missing_override.contains("using defaults"));
+    }
+
+    #[test]
+    fn merge_config_tables_replaces_arrays_and_values_of_different_types() {
+        let mut base = "array = [1, 2]\nscalar = true\n[table]\nkeep = true"
+            .parse::<toml::Table>()
+            .unwrap();
+        let overrides = "array = []\ntable = false\n[scalar]\nnew = true"
+            .parse::<toml::Table>()
+            .unwrap();
+        merge_config_tables(&mut base, overrides);
+        assert_eq!(
+            base,
+            "array = []\ntable = false\n[scalar]\nnew = true"
+                .parse::<toml::Table>()
+                .unwrap()
         );
     }
 
