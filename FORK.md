@@ -1,0 +1,94 @@
+# Herdr fork workflow
+
+This guide covers development and maintenance of `sktylr/herdr`. Use the
+universal project rules in [AGENTS.md](AGENTS.md) when working on the code.
+Keep fork-specific decisions here so upstream changes to its guidance can
+merge cleanly.
+
+## Branches and remotes
+
+| Branch | Purpose |
+| --- | --- |
+| `master` | Fast-forward mirror of `upstream/master`. |
+| `fork/main` | Integration branch containing the fork features we use together. |
+| `feature/<name>` | One feature or fix, based on `fork/main`. Build it locally to try it in isolation from other in-progress changes. Merge into `fork/main` when we choose to adopt it. |
+| `sync/<name>` | Short-lived branch off `fork/main` for reconciling and testing an upstream update. |
+
+`origin` is the writable fork at `sktylr/herdr`. `upstream` fetches from
+`herdrdev/herdr` and has pushes disabled. When reviewing a branch on GitHub,
+use `sktylr/herdr:fork/main` as the pull request base.
+
+In a new clone, configure the upstream remote before the first sync.
+
+```sh
+git remote add upstream https://github.com/herdrdev/herdr.git
+git remote set-url --push upstream disabled://upstream
+```
+
+Keep fork setup and feature changes in separate commits so each can be reviewed
+or reverted independently. Land each feature separately. For a fresh feature
+branch, run `git switch -c feature/<name> fork/main`.
+
+## Commits
+
+Use lowercase conventional commit subjects. For this fork, credit agent
+contributions with `Assisted-by` and `Co-Authored-By` trailers. Add
+`Signed-off-by` only when explicitly requested.
+
+```sh
+git commit --trailer 'Assisted-by: Codex' \
+  --trailer 'Co-Authored-By: codex <codex@openai.com>'
+```
+
+For Claude, use `Assisted-by: Claude` and
+`Co-Authored-By: claude <noreply@anthropic.ai>`.
+
+## Bring in upstream updates
+
+Start the sync from a clean working tree. Check the upstream release notes when
+syncing for a new version. Use a sync branch to review and merge the upstream
+development history.
+
+```sh
+git fetch --tags upstream
+git switch master
+git merge --ff-only upstream/master
+git switch -c "sync/upstream-$(git rev-parse --short master)" fork/main
+git log --oneline HEAD..master
+git merge master
+make test
+make lint
+```
+
+Once the update is ready, merge the sync branch into `fork/main`, preserving
+the upstream merge history so future syncs can build on it. Use
+`git push origin master fork/main` to publish the two branches to the fork.
+Bring `fork/main` into any feature branch that needs the new base. To inspect
+or build an exact upstream release on its own, check out its release tag in a
+separate worktree.
+
+## Build, test, and install
+
+On macOS or Linux, use the toolchain pinned in
+[rust-toolchain.toml](rust-toolchain.toml) and the Zig version in
+[CI](.github/workflows/ci.yml). The test recipes also use `just`,
+`cargo-nextest`, Python, Node.js, and Bun.
+
+| Command | Result |
+| --- | --- |
+| `make build` | Build the release binary with the upstream `just build` recipe. |
+| `make test` | Run the standard test suite via `just test`. |
+| `make lint` | Check Rust formatting and run Clippy via `just lint`. |
+| `make install` | Build the current checkout and install it at `~/.local/bin/herdr-fork`. |
+
+`make install PREFIX=/path/to/prefix` installs under that prefix's `bin`
+directory. With `~/.local/bin` on your `PATH`, you can open a dedicated fork
+session from a fresh terminal.
+
+```sh
+herdr-fork session attach fork
+```
+
+Run `make install` again after syncing or changing branches to pick up that
+checkout's build. The `herdr-fork` command can run alongside Homebrew's
+`herdr` installation.
