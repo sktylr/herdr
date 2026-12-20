@@ -14,4 +14,4 @@ lint:
 
 install: build
 	install -d "$(PREFIX)/bin"
-	install -m 755 "$(RELEASE_DIR)/herdr" "$(PREFIX)/bin/herdr-fork"
+	install -m 755 "$(RELEASE_DIR)/herdr" "$(PREFIX)/bin/herdr"

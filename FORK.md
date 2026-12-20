@@ -79,16 +79,17 @@ On macOS or Linux, use the toolchain pinned in
 | `make build` | Build the release binary with the upstream `just build` recipe. |
 | `make test` | Run the standard test suite via `just test`. |
 | `make lint` | Check Rust formatting and run Clippy via `just lint`. |
-| `make install` | Build the current checkout and install it at `~/.local/bin/herdr-fork`. |
+| `make install` | Build the current checkout and install it at `~/.local/bin/herdr`. |
 
 `make install PREFIX=/path/to/prefix` installs under that prefix's `bin`
-directory. With `~/.local/bin` on your `PATH`, you can open a dedicated fork
-session from a fresh terminal.
+directory. Put `~/.local/bin` before Homebrew's `bin` on your `PATH` and use
+`command -v herdr` to confirm that the shell picks up the fork. Run `herdr`
+from a fresh terminal to attach to the default session.
 
 ```sh
-herdr-fork session attach fork
+herdr
 ```
 
 Run `make install` again after syncing or changing branches to pick up that
-checkout's build. The `herdr-fork` command can run alongside Homebrew's
-`herdr` installation.
+checkout's build. Restart the default server when you're ready to run the new
+binary.
