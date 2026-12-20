@@ -522,27 +522,26 @@ fn state_with_scrollable_agents() -> (ClientShellState, ClientEndpointId) {
             .collect();
         state.set_endpoint_snapshot(&endpoint_id, projection);
     }
-    state.compose(100, 28).unwrap();
-    state.agent_scroll = 6;
-    state.compose(100, 28).unwrap();
-    assert_eq!(state.agent_scroll, 6);
+    state.compose(100, 17).unwrap();
+    state.workspace_scroll = 7;
+    state.compose(100, 17).unwrap();
+    assert_eq!(state.workspace_scroll, 7);
     (state, remote)
 }
 
-/// Checks that the visible toggle wins overlapping scrollbar clicks and can reopen
-/// the sidebar, for both endpoint layouts and both ends of the overflowing list.
+/// The sidebar can collapse and reopen even when its rows overflow.
 #[test]
-fn sidebar_toggle_remains_clickable_with_overflowing_agents() {
+fn sidebar_toggle_remains_clickable_with_overflowing_rows() {
     for saved_machine in [false, true] {
         for scroll_to_bottom in [false, true] {
             let (mut state, _) = state_with_scrollable_agents();
             if !saved_machine {
                 state.set_endpoint_catalog(&[]);
             }
-            state.agent_scroll = if scroll_to_bottom { usize::MAX } else { 0 };
-            let frame = state.compose(100, 28).expect("overflowing agent panel");
-            assert!(!state.hits.agent_scrollbar.is_empty());
-            let scroll = state.agent_scroll;
+            state.workspace_scroll = if scroll_to_bottom { usize::MAX } else { 0 };
+            let frame = state.compose(100, 17).expect("overflowing agent panel");
+            assert!(!state.hits.workspace_scrollbar.is_empty());
+            let scroll = state.workspace_scroll;
 
             let toggle = state.hits.sidebar_toggle;
             let buffer = frame.to_ratatui_buffer().expect("sidebar buffer");
@@ -559,10 +558,10 @@ fn sidebar_toggle_remains_clickable_with_overflowing_agents() {
             );
             assert!(state.sidebar_collapsed_manual);
             assert!(outcome.repaint && outcome.resize);
-            assert_eq!(state.agent_scroll, scroll);
+            assert_eq!(state.workspace_scroll, scroll);
             assert!(state.chrome_drag.is_none());
 
-            state.compose(100, 28).expect("collapsed sidebar");
+            state.compose(100, 17).expect("collapsed sidebar");
             let toggle = state.hits.sidebar_toggle;
             let outcome = state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
                 kind: MouseEventKind::Down(MouseButton::Left),
@@ -592,12 +591,12 @@ fn agent_navigation_reveals_offscreen_targets() {
             KeybindAction::PreviousAgent => (remote, "pane_8"),
             _ => (ClientEndpointId::Local, "pane_1"),
         };
-        state.agent_scroll = if action == KeybindAction::PreviousAgent {
+        state.workspace_scroll = if action == KeybindAction::PreviousAgent {
             0
         } else {
-            state.hits.agent_max_scroll
+            state.hits.workspace_max_scroll
         };
-        state.compose(100, 28).unwrap();
+        state.compose(100, 17).unwrap();
         assert!(!state
             .hits
             .endpoint_agents
@@ -610,7 +609,7 @@ fn agent_navigation_reveals_offscreen_targets() {
         if endpoint_id != state.active_endpoint_id {
             assert!(state.activate_endpoint_projection(&endpoint_id));
         }
-        state.compose(100, 28).unwrap();
+        state.compose(100, 17).unwrap();
         assert!(
             state
                 .hits
@@ -655,7 +654,7 @@ fn agent_navigation_reveals_target_using_destination_sort() {
         order: AgentViewSortOrder::Desc,
     }];
     state.set_test_endpoint_agent_view(&remote, Some(view));
-    state.compose(100, 28).unwrap();
+    state.compose(100, 17).unwrap();
 
     let mut outcome = ClientShellInput::default();
     assert!(state
@@ -669,9 +668,9 @@ fn agent_navigation_reveals_target_using_destination_sort() {
     ));
     // A superseded handoff restores its source before activating the new target.
     assert!(state.activate_endpoint_projection(&ClientEndpointId::Local));
-    state.compose(100, 28).unwrap();
+    state.compose(100, 17).unwrap();
     assert!(state.activate_endpoint_projection(&remote));
-    state.compose(100, 28).unwrap();
+    state.compose(100, 17).unwrap();
     assert!(state
         .hits
         .endpoint_agents
@@ -683,11 +682,11 @@ fn agent_navigation_reveals_target_using_destination_sort() {
 fn agent_navigation_reveal_is_cancelled_by_another_selection() {
     for select_pane in [false, true] {
         let (mut state, remote) = state_with_scrollable_agents();
-        let scroll = state.agent_scroll;
+        let scroll = state.workspace_scroll;
         let mut outcome = ClientShellInput::default();
         assert!(state
             .handle_endpoint_navigation(crate::input::KeybindAction::PreviousAgent, &mut outcome,));
-        assert_eq!(state.agent_scroll, scroll);
+        assert_eq!(state.workspace_scroll, scroll);
         if select_pane {
             assert!(state.focus_or_activate(
                 remote.clone(),
@@ -698,8 +697,8 @@ fn agent_navigation_reveal_is_cancelled_by_another_selection() {
             assert!(state.activate_endpoint(remote.clone(), &mut outcome));
         }
         assert!(state.activate_endpoint_projection(&remote));
-        state.compose(100, 28).unwrap();
-        assert_eq!(state.agent_scroll, scroll);
+        state.compose(100, 17).unwrap();
+        assert_eq!(state.workspace_scroll, scroll);
     }
 }
 
@@ -716,17 +715,17 @@ fn agent_navigation_keeps_scroll_when_target_is_visible() {
         .iter()
         .position(|target| target.endpoint_id == endpoint_id && target.pane_id == pane_id)
         .unwrap();
-    let scroll = state.agent_scroll;
+    let scroll = state.workspace_scroll;
     assert!(state.handle_endpoint_navigation(
         crate::input::KeybindAction::FocusAgent(index),
         &mut ClientShellInput::default(),
     ));
-    state.compose(100, 28).unwrap();
-    assert_eq!(state.agent_scroll, scroll);
+    state.compose(100, 17).unwrap();
+    assert_eq!(state.workspace_scroll, scroll);
 }
 
 #[test]
-fn switching_machines_preserves_aggregate_agent_scroll_and_visible_rows() {
+fn switching_machines_preserves_sidebar_scroll_and_visible_rows() {
     let (mut state, remote) = state_with_scrollable_agents();
     for endpoint_id in [remote.clone(), ClientEndpointId::Local, remote] {
         let visible = state.hits.endpoint_agents.clone();
@@ -748,19 +747,17 @@ fn switching_machines_preserves_aggregate_agent_scroll_and_visible_rows() {
             }] if target == &endpoint_id && target_pane == pane_id
         ));
 
-        state.workspace_scroll = 3;
         state.tab_scroll = 2;
         assert!(state.activate_endpoint_projection(&endpoint_id));
-        assert_eq!(state.agent_scroll, 6);
-        assert_eq!(state.workspace_scroll, 0);
+        assert_eq!(state.workspace_scroll, 7);
         assert_eq!(state.tab_scroll, 0);
         assert!(state.pane_surface.is_none());
 
         let mut next_surface = surface();
         next_surface.boot_id = state.endpoint_boot_id(&endpoint_id).unwrap().into();
         state.set_pane_surface(next_surface);
-        state.compose(100, 28).unwrap();
-        assert_eq!(state.agent_scroll, 6);
+        state.compose(100, 17).unwrap();
+        assert_eq!(state.workspace_scroll, 7);
         assert_eq!(state.hits.endpoint_agents, visible);
     }
 }
@@ -773,7 +770,7 @@ fn local_agent_click_can_cancel_a_pending_remote_switch() {
         if reconnecting {
             state.mark_endpoint_disconnected(&ClientEndpointId::Local);
         }
-        state.compose(100, 28).unwrap();
+        state.compose(100, 17).unwrap();
         let (rect, _, pane_id) = state
             .hits
             .endpoint_agents
@@ -797,7 +794,7 @@ fn local_agent_click_can_cancel_a_pending_remote_switch() {
 }
 
 #[test]
-fn aggregate_agent_scroll_still_clamps_when_rows_shrink_on_activation() {
+fn sidebar_scroll_clamps_when_rows_shrink_on_activation() {
     let (mut state, remote) = state_with_scrollable_agents();
     for endpoint_id in [ClientEndpointId::Local, remote.clone()] {
         let mut projection = state
@@ -813,20 +810,20 @@ fn aggregate_agent_scroll_still_clamps_when_rows_shrink_on_activation() {
         state.set_endpoint_snapshot(&endpoint_id, projection);
     }
     assert!(state.activate_endpoint_projection(&remote));
-    state.compose(100, 28).unwrap();
-    assert_eq!(state.agent_scroll, 0);
-    assert_eq!(state.hits.agent_max_scroll, 0);
+    state.compose(100, 17).unwrap();
+    assert_eq!(state.workspace_scroll, 0);
+    assert_eq!(state.hits.workspace_max_scroll, 0);
     assert_eq!(state.hits.endpoint_agents.len(), 2);
 }
 
 #[test]
-fn same_machine_reboot_still_resets_agent_scroll() {
+fn same_machine_reboot_still_resets_sidebar_scroll() {
     let (mut state, _) = state_with_scrollable_agents();
     let mut projection = state.snapshot.clone().unwrap();
     projection.boot_id = "restarted-local".into();
     state.cache_endpoint_snapshot(&ClientEndpointId::Local, projection);
     assert!(state.activate_endpoint_projection(&ClientEndpointId::Local));
-    assert_eq!(state.agent_scroll, 0);
+    assert_eq!(state.workspace_scroll, 0);
 }
 
 #[test]
@@ -1364,7 +1361,7 @@ fn expanded_machine_sidebar_applies_space_row_gap_within_each_machine() {
     );
 
     state.workspace_scroll = usize::MAX;
-    state.compose(100, 18).expect("scrolled endpoint frame");
+    state.compose(100, 12).expect("scrolled endpoint frame");
     let metrics = state
         .hits
         .workspace_scroll_metrics
@@ -1444,6 +1441,7 @@ fn aggregate_agents_use_configured_rows_machine_token_and_status_colors() {
     use crate::config::{AgentSidebarToken, StatusIndicatorStyle};
 
     let mut config = Config::default();
+    config.ui.sidebar_width = 32;
     config.ui.status_indicators = StatusIndicatorStyle::Symbols;
     config.ui.sidebar.agents.rows = vec![vec![
         AgentSidebarToken::StateIcon,
@@ -1574,6 +1572,7 @@ fn current_workspace_or_blocked_keeps_foreign_attention_only() {
     use crate::config::AgentSidebarToken;
 
     let mut config = Config::default();
+    config.ui.sidebar_width = 32;
     config.ui.sidebar.agents.rows =
         vec![vec![AgentSidebarToken::Machine, AgentSidebarToken::Agent]];
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&config));
@@ -1778,7 +1777,7 @@ fn legacy_custom_views_keep_v1_per_endpoint_projection() {
 }
 
 #[test]
-fn selected_custom_sort_orders_rendering_and_indexed_navigation() {
+fn selected_custom_sort_orders_indexed_navigation_across_machines() {
     use crate::api::schema::{
         AgentStatus, AgentViewBuiltinSortField, AgentViewSort, AgentViewSortField,
         AgentViewSortOrder,
@@ -1813,23 +1812,6 @@ fn selected_custom_sort_orders_rendering_and_indexed_navigation() {
         order: AgentViewSortOrder::Desc,
     }];
     state.set_test_endpoint_agent_view(&ClientEndpointId::Local, Some(view));
-
-    let frame = state.compose(100, 28).expect("custom sorted frame");
-    let text = frame
-        .cells
-        .chunks(frame.width as usize)
-        .map(|row| {
-            row.iter()
-                .map(|cell| cell.symbol.as_str())
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(
-        text.find("Build · remote idle").expect("remote row")
-            < text.find("Local · local blocked").expect("local row"),
-        "frame: {text}"
-    );
 
     let mut outcome = ClientShellInput::default();
     assert!(
@@ -1938,40 +1920,23 @@ fn aggregate_priority_uses_client_observed_recency_across_machines() {
     let mut local = snapshot();
     local.agents = vec![agent("local agent", AgentStatus::Idle, 2)];
     state.set_snapshot(Box::new(local));
-    let frame_text = |state: &mut ClientShellState| {
-        let frame = state.compose(100, 28).expect("combined endpoint frame");
-        frame
-            .cells
-            .chunks(frame.width as usize)
-            .map(|row| {
-                row.iter()
-                    .map(|cell| cell.symbol.as_str())
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
+    let first_machine = |state: &ClientShellState| {
+        super::super::aggregate_navigation::online_agent_targets(
+            &state.endpoints,
+            &state.active_endpoint_id,
+            state.config.agent_panel_sort,
+        )
+        .remove(0)
+        .endpoint_id
     };
-    let text = frame_text(&mut state);
-    assert!(
-        text.find("Local · local agent").expect("local agent")
-            < text.find("Build · remote agent").expect("remote agent")
-    );
+    assert_eq!(first_machine(&state), ClientEndpointId::Local);
 
     remote.agents = vec![agent("remote agent", AgentStatus::Working, 2)];
     state.set_endpoint_snapshot(&endpoint_id, Box::new(remote.clone()));
-    let text = frame_text(&mut state);
-    assert!(
-        text.find("Build · remote agent").expect("remote agent")
-            < text.find("Local · local agent").expect("local agent")
-    );
+    assert_eq!(first_machine(&state), endpoint_id);
 
     remote.agents = vec![agent("remote agent", AgentStatus::Idle, 3)];
     state.set_endpoint_snapshot(&endpoint_id, Box::new(remote));
-    let text = frame_text(&mut state);
-    assert!(
-        text.find("Build · remote agent").expect("remote agent")
-            < text.find("Local · local agent").expect("local agent")
-    );
     let mut outcome = ClientShellInput::default();
     assert!(
         state.handle_endpoint_navigation(crate::input::KeybindAction::FocusAgent(0), &mut outcome,)
@@ -2324,7 +2289,7 @@ fn reconnect_same_endpoint_accepts_new_generation_surface_revision() {
         previous_surface.projection_revision += 1;
         state.set_pane_surface(previous_surface);
         assert!(state.pending_pane_surface.is_some());
-        state.agent_scroll = 7;
+        state.workspace_scroll = 7;
 
         state.mark_endpoint_disconnected(&endpoint_id);
         let mut reconnected = snapshot();
@@ -2351,7 +2316,7 @@ fn reconnect_same_endpoint_accepts_new_generation_surface_revision() {
         assert_eq!(state.pane_surface.as_ref().unwrap().projection_revision, 1);
         assert_eq!(state.pane_surface.as_ref().unwrap().surface_revision, 1);
         assert!(state.pending_pane_surface.is_none());
-        assert_eq!(state.agent_scroll, 7);
+        assert_eq!(state.workspace_scroll, 7);
         assert!(state.compose(106, 20).is_some());
     }
 }
@@ -2382,6 +2347,7 @@ fn disconnected_active_endpoint_freezes_surface_and_marks_cached_ui_stale() {
     use crate::config::{AgentSidebarToken, StatusIndicatorStyle};
 
     let (mut state, endpoint_id) = state_with_remote();
+    state.sidebar_width = 32;
     state.config.status_indicators = StatusIndicatorStyle::Symbols;
     state.config.agents.rows = vec![vec![
         AgentSidebarToken::StateIcon,
