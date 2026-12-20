@@ -18,6 +18,7 @@ pub(crate) enum ResolvedTokenKind {
     Tab(String),
     Pane(String),
     Agent(String),
+    AgentIcon(&'static str),
     TerminalTitle(String),
     Branch(String),
     GitStatus { ahead: usize, behind: usize },
@@ -36,7 +37,7 @@ impl ResolvedTokenKind {
             | Self::TerminalTitle(value)
             | Self::Branch(value)
             | Self::Custom(value) => Some(value),
-            Self::StateIcon | Self::GitStatus { .. } => None,
+            Self::StateIcon | Self::AgentIcon(_) | Self::GitStatus { .. } => None,
         }
     }
 }
@@ -62,6 +63,19 @@ pub(crate) struct AgentTokenContext<'a> {
     pub(crate) terminal_title_stripped: Option<&'a str>,
     pub(crate) canonical_agent: Option<crate::detect::Agent>,
     pub(crate) tokens: &'a std::collections::HashMap<String, String>,
+}
+
+fn agent_icon(agent: Option<crate::detect::Agent>) -> &'static str {
+    use crate::detect::Agent;
+
+    match agent {
+        Some(Agent::Claude) => "\u{ec82}",        // nf-cod-claude
+        Some(Agent::Codex) => "\u{ec81}",         // nf-cod-openai
+        Some(Agent::Gemini) => "✦",               // Four-point sparkle
+        Some(Agent::GithubCopilot) => "\u{ec1e}", // nf-cod-copilot
+        Some(Agent::Pi) => "π",
+        _ => "\u{ec67}", // nf-cod-agent
+    }
 }
 
 pub(crate) fn agent_rows(
@@ -97,6 +111,9 @@ pub(crate) fn agent_rows(
                         AgentSidebarToken::Agent => context
                             .agent_label
                             .map(|value| ResolvedTokenKind::Agent(value.to_string())),
+                        AgentSidebarToken::AgentIcon => Some(ResolvedTokenKind::AgentIcon(
+                            agent_icon(context.canonical_agent),
+                        )),
                         AgentSidebarToken::TerminalTitle => context
                             .terminal_title
                             .map(|value| ResolvedTokenKind::TerminalTitle(value.to_string())),
@@ -180,6 +197,10 @@ pub(crate) fn space_rows(
 pub(crate) fn separator(previous: &ResolvedToken, current: &ResolvedToken) -> &'static str {
     if matches!(previous.kind, ResolvedTokenKind::StateIcon)
         || matches!(current.kind, ResolvedTokenKind::GitStatus { .. })
+        || matches!(
+            (&previous.kind, &current.kind),
+            (ResolvedTokenKind::AgentIcon(_), ResolvedTokenKind::Agent(_))
+        )
     {
         " "
     } else {
@@ -228,6 +249,36 @@ mod tests {
             canonical_agent: entry.canonical_agent,
             tokens: &entry.tokens,
         }
+    }
+
+    #[test]
+    fn agent_icon_uses_canonical_identity_and_has_a_generic_fallback() {
+        let config: AgentsSidebarConfig = toml::from_str(
+            r#"
+rows = [["state_icon", "agent_icon", "agent"]]
+[rows_by_agent]
+codex = [[{ token = "agent_icon", bold = true }]]
+"#,
+        )
+        .unwrap();
+        let mut entry = entry();
+        entry.agent_label = Some("custom label".into());
+        entry.canonical_agent = Some(crate::detect::Agent::Claude);
+        let rows = agent_rows(&config, context(&entry), "idle");
+        assert_eq!(rows[0][0].kind, ResolvedTokenKind::StateIcon);
+        assert_eq!(rows[0][1].kind, ResolvedTokenKind::AgentIcon("\u{ec82}"));
+        assert_eq!(separator(&rows[0][1], &rows[0][2]), " ");
+
+        entry.canonical_agent = Some(crate::detect::Agent::Codex);
+        let rows = agent_rows(&config, context(&entry), "idle");
+        assert_eq!(rows[0].len(), 1);
+        assert_eq!(rows[0][0].kind, ResolvedTokenKind::AgentIcon("\u{ec81}"));
+        assert_eq!(rows[0][0].style.bold, Some(true));
+
+        entry.canonical_agent = Some(crate::detect::Agent::OpenCode);
+        let rows = agent_rows(&config, context(&entry), "idle");
+        assert_eq!(rows[0].len(), 3);
+        assert_eq!(rows[0][1].kind, ResolvedTokenKind::AgentIcon("\u{ec67}"));
     }
 
     #[test]

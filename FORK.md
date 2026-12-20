@@ -67,6 +67,22 @@ Bring `fork/main` into any feature branch that needs the new base. To inspect
 or build an exact upstream release on its own, check out its release tag in a
 separate worktree.
 
+## Sidebar icon font
+
+On the machine running your terminal, run `make install-icons` to install
+Symbols Nerd Font Mono 3.5.1. The target verifies the pinned archive before
+installing the font. Set `FONT_DIR` to choose another destination.
+
+Use the symbols font as a fallback if your terminal supports it. In Ghostty,
+add this mapping to keep your current text font.
+
+```ini
+font-codepoint-map = U+EC1E,U+EC67,U+EC81-U+EC82=Symbols Nerd Font Mono
+```
+
+In macOS Terminal, choose a full Nerd Font Mono 3.5 or later in **Settings →
+Profiles → Text → Font** if the symbols font alone does not provide fallback.
+
 ## Build, test, and install
 
 On macOS or Linux, use the toolchain pinned in
