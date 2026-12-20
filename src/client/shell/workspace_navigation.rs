@@ -154,9 +154,6 @@ impl ClientShellState {
         };
         let target = targets.swap_remove(next);
         self.collapsed_endpoints.remove(&target.endpoint_id);
-        if self.endpoints.len() == 1 && !mobile {
-            self.reveal_workspace(&target.workspace_id);
-        }
         self.navigate_workspace_id = Some(target);
         self.reveal_mobile_workspace = mobile;
         self.reveal_navigation_workspace =

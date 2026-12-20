@@ -214,10 +214,6 @@ impl ClientShellState {
     }
 
     pub(crate) fn activate_endpoint_projection(&mut self, endpoint_id: &ClientEndpointId) -> bool {
-        let pending_agent_reveal = self
-            .pending_agent_reveal
-            .take_if(|(target_endpoint, _)| target_endpoint == endpoint_id);
-        let agent_body_height = self.hits.agent_body.height;
         let Some(endpoint) = self
             .endpoints
             .iter()
@@ -233,7 +229,7 @@ impl ClientShellState {
         };
         let generation = endpoint.snapshot_generation;
         let switching_endpoint = endpoint_id != &self.active_endpoint_id;
-        let agent_scroll = self.agent_scroll;
+        let workspace_scroll = self.workspace_scroll;
         if switching_endpoint {
             self.active_endpoint_id = endpoint_id.clone();
             self.pane_surface = None;
@@ -241,11 +237,8 @@ impl ClientShellState {
         }
         self.apply_active_snapshot(snapshot, generation);
         if switching_endpoint {
-            // The aggregate agent list belongs to the client, not one endpoint.
-            self.agent_scroll = agent_scroll;
-        }
-        if let Some((_, pane_id)) = pending_agent_reveal {
-            self.reveal_endpoint_agent(endpoint_id, &pane_id, agent_body_height);
+            self.workspace_scroll = workspace_scroll;
+            self.reveal_focused_workspace = false;
         }
         true
     }

@@ -690,9 +690,26 @@ fn agent_sidebar_honors_priority_symbols_tokens_and_stable_hits() {
             focused: false,
         },
     ];
+    projected.workspaces.push(ClientShellWorkspace {
+        workspace_id: "ws_2".into(),
+        label: "second space".into(),
+        number: 2,
+        focused: false,
+        ..projected.workspaces[0].clone()
+    });
+    projected.agents.push(ClientShellAgent {
+        pane_id: "pane_3".into(),
+        workspace_id: "ws_2".into(),
+        name: Some("third agent".into()),
+        state_change_seq: 30,
+        ..projected.agents[1].clone()
+    });
     let mut config = Config::default();
+    config.ui.sidebar_width = 32;
     config.ui.agent_panel_sort = crate::config::AgentPanelSortConfig::Priority;
     config.ui.status_indicators = crate::config::StatusIndicatorStyle::Symbols;
+    config.ui.sidebar.spaces.rows = vec![vec![crate::config::SpaceSidebarToken::Workspace]];
+    config.ui.sidebar.agents.row_gap = 1;
     config.ui.sidebar.agents.rows = vec![vec![crate::config::AgentSidebarToken::Agent]];
     config.ui.sidebar.agents.rows_by_agent.insert(
         "pi".into(),
@@ -735,6 +752,22 @@ fn agent_sidebar_honors_priority_symbols_tokens_and_stable_hits() {
     );
 
     let first = state.hits.agents[0].0;
+    let space = state.hits.workspaces[0].rect;
+    assert_eq!(first.y, space.bottom());
+    assert_eq!(state.hits.agents[1].0.y, first.bottom() + 1);
+    let second_space = state.hits.workspaces[1].rect;
+    assert_eq!(state.hits.agents[1].0.bottom(), second_space.y);
+    assert_eq!(state.hits.agents[2].0.y, second_space.bottom());
+    assert_eq!(state.hits.agents[2].1, "pane_3");
+    assert!(text.contains("second space"));
+    assert!(
+        !text.contains("main"),
+        "space row follows the configured tokens"
+    );
+    assert!(!text
+        .lines()
+        .any(|line| line.trim_start().starts_with("agents")));
+
     let click = state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
         column: first.x,
@@ -749,33 +782,15 @@ fn agent_sidebar_honors_priority_symbols_tokens_and_stable_hits() {
         crate::api::schema::Method::PaneFocus(target) if target.pane_id == "pane_2"
     ));
 
-    state.compose(106, 10).expect("short agent sidebar frame");
-    assert_eq!(
-        state
-            .hits
-            .agents
-            .first()
-            .map(|(_, pane_id)| pane_id.as_str()),
-        Some("pane_2")
-    );
-    let body = state.hits.agent_body;
-    state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
-        kind: MouseEventKind::ScrollDown,
-        column: body.x,
-        row: body.y,
+    let sort = state.hits.agent_sort_toggle;
+    state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: sort.x,
+        row: sort.y,
         modifiers: KeyModifiers::empty(),
     })]);
-    state
-        .compose(106, 10)
-        .expect("scrolled agent sidebar frame");
-    assert_eq!(
-        state
-            .hits
-            .agents
-            .first()
-            .map(|(_, pane_id)| pane_id.as_str()),
-        Some("pane_1")
-    );
+    state.compose(106, 30).expect("grouped sidebar");
+    assert_eq!(state.hits.agents[0].1, "pane_1");
 
     state.sidebar_collapsed = true;
     let compact = state.compose(106, 30).expect("compact agent sidebar frame");
@@ -787,7 +802,7 @@ fn agent_sidebar_honors_priority_symbols_tokens_and_stable_hits() {
         .expect("blocked compact agent")
         .0;
     let row_start = blocked.y as usize * compact.width as usize + blocked.x as usize;
-    assert_ne!(compact.cells[row_start].fg, compact.cells[row_start + 2].fg);
+    assert_eq!(compact.cells[row_start + 2].symbol, "×");
     assert_eq!(compact.cells[row_start].bg, compact.cells[row_start + 2].bg);
 }
 

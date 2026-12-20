@@ -890,24 +890,21 @@ impl ClientShellState {
 
         match action {
             KeybindAction::FocusAgent(index) => {
-                let agents = super::agent_sidebar::ordered_agent_pane_ids(
-                    snapshot,
-                    self.config.agent_panel_sort,
-                );
-                Some(Method::PaneFocus(PaneTarget {
-                    pane_id: agents.get(index)?.clone(),
-                }))
+                let agents =
+                    super::agent_sidebar::ordered_agents(snapshot, self.config.agent_panel_sort);
+                let pane_id = agents.get(index)?.pane_id.clone();
+                self.pending_agent_reveal =
+                    Some((self.active_endpoint_id.clone(), pane_id.clone()));
+                Some(Method::PaneFocus(PaneTarget { pane_id }))
             }
             KeybindAction::PreviousAgent | KeybindAction::NextAgent => {
-                let agents = super::agent_sidebar::ordered_agent_pane_ids(
-                    snapshot,
-                    self.config.agent_panel_sort,
-                );
+                let agents =
+                    super::agent_sidebar::ordered_agents(snapshot, self.config.agent_panel_sort);
                 if agents.is_empty() {
                     return None;
                 }
-                let current = agents.iter().position(|pane_id| {
-                    Some(pane_id.as_str()) == snapshot.focused_pane_id.as_deref()
+                let current = agents.iter().position(|agent| {
+                    Some(agent.pane_id.as_str()) == snapshot.focused_pane_id.as_deref()
                 });
                 let next = match (current, action) {
                     (Some(current), KeybindAction::PreviousAgent) => {
@@ -918,15 +915,9 @@ impl ClientShellState {
                     (None, KeybindAction::NextAgent) => 0,
                     _ => unreachable!("relative agent action"),
                 };
-                let pane_id = agents[next].clone();
-                if !self
-                    .hits
-                    .agents
-                    .iter()
-                    .any(|(_, visible_pane_id)| visible_pane_id == &pane_id)
-                {
-                    self.agent_scroll = next.min(self.hits.agent_max_scroll);
-                }
+                let pane_id = agents[next].pane_id.clone();
+                self.pending_agent_reveal =
+                    Some((self.active_endpoint_id.clone(), pane_id.clone()));
                 Some(Method::PaneFocus(PaneTarget { pane_id }))
             }
             KeybindAction::SwitchWorkspace(index) => {
@@ -936,7 +927,6 @@ impl ClientShellState {
                     .get(entries.get(index)?.index)?
                     .workspace_id
                     .clone();
-                self.reveal_workspace(&workspace_id);
                 Some(Method::WorkspaceFocus(WorkspaceTarget { workspace_id }))
             }
             KeybindAction::PreviousWorkspace | KeybindAction::NextWorkspace => {
@@ -959,7 +949,6 @@ impl ClientShellState {
                 let workspace_id = snapshot.workspaces[entries[next].index]
                     .workspace_id
                     .clone();
-                self.reveal_workspace(&workspace_id);
                 Some(Method::WorkspaceFocus(WorkspaceTarget { workspace_id }))
             }
             KeybindAction::SwitchTab(index) => {
