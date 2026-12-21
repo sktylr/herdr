@@ -517,6 +517,7 @@ pub(super) enum ClientContextMenuAction {
     Zoom,
     ToggleRightClickPassthrough,
     ClosePane,
+    MarkAgentUnread,
 }
 
 #[derive(Debug)]
@@ -532,6 +533,10 @@ pub(super) enum ClientContextMenuTarget {
     Tab {
         tab_id: String,
         workspace_id: String,
+    },
+    Agent {
+        endpoint_id: ClientEndpointId,
+        pane_id: String,
     },
     Pane {
         pane_id: String,
@@ -1622,7 +1627,7 @@ impl ClientShellState {
         if surface.projection_revision != snapshot.revision {
             self.hits = ShellHitMap::default();
         }
-        self.acknowledge_active_surface_agents(&surface);
+        self.acknowledge_active_surface_agents(Some(&surface));
         let previous_popup = self.popup_terminal_id.clone();
         let next_popup = surface
             .popup

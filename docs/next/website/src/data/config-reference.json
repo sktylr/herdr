@@ -842,6 +842,12 @@
           "description": "Toggle sidebar collapse."
         },
         {
+          "key": "keys.mark_agent_unread",
+          "type": "keybinding",
+          "default": "\"prefix+u\"",
+          "description": "Mark the focused agent session unread."
+        },
+        {
           "key": "keys.indexed.tabs",
           "type": "string",
           "default": "unset",

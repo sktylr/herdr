@@ -19,6 +19,12 @@ impl ClientShellState {
                 outcome.resize = true;
                 self.persist_chrome_preferences(outcome);
             }
+            crate::input::KeybindMatch::Action(crate::input::KeybindAction::MarkAgentUnread) => {
+                if let Some(pane_id) = self.focused_pane_id() {
+                    outcome.repaint |=
+                        self.mark_agent_unread(&self.active_endpoint_id.clone(), &pane_id);
+                }
+            }
             crate::input::KeybindMatch::Action(action) => {
                 if self.workspace_preview_action_blocked()
                     && matches!(

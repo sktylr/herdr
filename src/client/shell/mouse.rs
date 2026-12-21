@@ -1808,6 +1808,33 @@ impl ClientShellState {
                     outcome.repaint = true;
                     return;
                 }
+                let agent = self
+                    .hits
+                    .endpoint_agents
+                    .iter()
+                    .find(|(rect, _, _)| super::contains(*rect, point))
+                    .map(|(_, endpoint_id, pane_id)| (endpoint_id.clone(), pane_id.clone()))
+                    .or_else(|| {
+                        self.hits
+                            .agents
+                            .iter()
+                            .find(|(rect, _)| super::contains(*rect, point))
+                            .map(|(_, pane_id)| (self.active_endpoint_id.clone(), pane_id.clone()))
+                    });
+                if let Some((endpoint_id, pane_id)) = agent {
+                    self.overlay =
+                        Some(ClientShellOverlay::ContextMenu(ClientContextMenuOverlay {
+                            target: ClientContextMenuTarget::Agent {
+                                endpoint_id,
+                                pane_id,
+                            },
+                            x: mouse.column,
+                            y: mouse.row,
+                            highlighted: 0,
+                        }));
+                    outcome.repaint = true;
+                    return;
+                }
                 let tab_id = self
                     .hits
                     .tabs
@@ -2068,6 +2095,7 @@ impl ClientShellState {
                     .find(|(rect, _)| super::contains(*rect, point))
                     .map(|(_, pane_id)| pane_id.clone());
                 if let Some(pane_id) = agent_pane_id {
+                    outcome.repaint |= self.reopen_focused_agent(&pane_id);
                     self.push_endpoint_method(
                         crate::api::schema::Method::PaneFocus(crate::api::schema::PaneTarget {
                             pane_id,
