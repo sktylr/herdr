@@ -1319,6 +1319,7 @@ async fn run_client_loop(
                 state.request_repaint();
                 if let Some(shell) = state.shell.as_mut() {
                     shell.set_graphics_cell_size(cell_width_px, cell_height_px);
+                    shell.update_right_sidebar_visibility(new_cols, new_rows);
                     shell.invalidate_pane_surface();
                 }
                 let msg = if let Some(shell) = &state.shell {
@@ -2349,7 +2350,8 @@ async fn run_client_loop(
                         outcome.repaint |= notification_repaint
                             | shell.tick_copy_feedback(now)
                             | shell.tick_workspace_highlight(now)
-                            | shell.tick_endpoint_error(now);
+                            | shell.tick_endpoint_error(now)
+                            | shell.tick_right_sidebar();
                         let frame = outcome
                             .repaint
                             .then(|| shell.compose(state.reported_size.0, state.reported_size.1))

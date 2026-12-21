@@ -151,6 +151,7 @@ impl ClientShellState {
             self.reveal_mobile_workspace = true;
         }
         self.last_composed_size = Some((cols, rows));
+        self.update_right_sidebar_visibility(cols, rows);
         let valid_navigation_target = self.mode == ClientShellMode::Navigate
             && self
                 .navigate_workspace_id
@@ -225,6 +226,12 @@ impl ClientShellState {
                 dragged_workspace_id,
                 workspace_drop_indicator_row,
             },
+        );
+        self.right_sidebar.render(
+            &mut self.hits.right_sidebar,
+            layout.right_sidebar,
+            &mut buffer,
+            &self.config.palette,
         );
         self.hits.panes = surface
             .panes
@@ -691,6 +698,18 @@ impl ClientShellState {
                 rendered.cursor
             };
             frame.replace_from_ratatui_buffer_preserving_effects(&composed, cursor);
+        }
+        if self.overlay.is_none() && self.right_sidebar.modal_active() {
+            let mut composed = frame.to_ratatui_buffer()?;
+            if let Some((popup, cursor)) = self.right_sidebar.render_modal(
+                &mut composed,
+                Rect::new(0, 0, cols, rows),
+                &self.config.palette,
+            ) {
+                occlusion.cover(popup);
+                self.hits.right_sidebar.popup = popup;
+                frame.replace_from_ratatui_buffer_preserving_effects(&composed, cursor);
+            }
         }
         if let Some(ClientShellOverlay::Help(help)) = self.overlay.as_mut() {
             help.scroll = help.scroll.min(self.hits.help_max_scroll);

@@ -663,6 +663,10 @@ impl ClientShellState {
 
         match self.mode {
             ClientShellMode::Terminal => {
+                if self.right_sidebar.handle_key(key) {
+                    outcome.repaint = true;
+                    return None;
+                }
                 if let Some(binding) =
                     crate::input::resolve_direct_binding(&self.config.keybinds.keybinds, key)
                 {
@@ -700,6 +704,11 @@ impl ClientShellState {
                     self.mode = return_mode;
                     outcome.repaint = true;
                     self.record_binding(binding, outcome);
+                    return None;
+                }
+                if key.code == KeyCode::Char('t') && key.modifiers.is_empty() {
+                    self.mode = return_mode;
+                    self.toggle_right_sidebar(outcome);
                     return None;
                 }
                 self.mode = return_mode;

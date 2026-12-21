@@ -56,6 +56,7 @@ pub(crate) struct ClientShellConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ClientShellLayout {
     pub sidebar: Rect,
+    pub right_sidebar: Rect,
     pub tab_bar: Rect,
     pub mobile_header: Rect,
     pub pane_surface: Rect,
@@ -98,6 +99,7 @@ pub(super) struct ShellHitMap {
     pub(super) agent_sort_toggle: Rect,
     pub(super) sidebar_divider: Rect,
     pub(super) sidebar_toggle: Rect,
+    pub(super) right_sidebar: super::right_sidebar::RightSidebarHits,
     pub(super) new_workspace: Rect,
     pub(super) new_tab: Rect,
     pub(super) tab_scroll_left: Rect,
@@ -868,6 +870,7 @@ pub(crate) struct ClientShellState {
     pub(super) popup_terminal_id: Option<String>,
     pub(super) sidebar_collapsed: bool,
     pub(super) sidebar_collapsed_manual: bool,
+    pub(super) right_sidebar: super::right_sidebar::RightSidebarState,
     pub(super) sidebar_width: u16,
     pub(super) sidebar_width_manual: bool,
     pub(super) agent_panel_sort_manual: bool,
@@ -1034,6 +1037,7 @@ impl ClientShellState {
             popup_terminal_id: None,
             sidebar_collapsed,
             sidebar_collapsed_manual: preferences.sidebar_collapsed.is_some(),
+            right_sidebar: super::right_sidebar::RightSidebarState::new(),
             sidebar_width,
             sidebar_width_manual: preferences.sidebar_width.is_some(),
             agent_panel_sort_manual: preferences.agent_panel_sort.is_some(),
@@ -1190,6 +1194,7 @@ impl ClientShellState {
             cols,
             rows,
             self.sidebar_collapsed,
+            self.right_sidebar.collapsed,
             self.focused_tab_count(),
             self.sidebar_width,
         )
@@ -1842,6 +1847,26 @@ impl ClientShellState {
             return true;
         }
         false
+    }
+
+    pub(crate) fn tick_right_sidebar(&mut self) -> bool {
+        self.right_sidebar.tick()
+    }
+
+    pub(crate) fn update_right_sidebar_visibility(&mut self, cols: u16, rows: u16) {
+        let hidden = self
+            .config
+            .layout(
+                cols,
+                rows,
+                self.sidebar_collapsed,
+                true,
+                0,
+                self.sidebar_width,
+            )
+            .right_sidebar
+            .is_empty();
+        self.right_sidebar.update_visibility(hidden);
     }
 
     pub(crate) fn timer_delay(&self, now: std::time::Instant) -> std::time::Duration {

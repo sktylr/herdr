@@ -1747,6 +1747,18 @@ impl ClientShellState {
         }
 
         match mouse.kind {
+            kind if self
+                .right_sidebar
+                .handle_mouse(&self.hits.right_sidebar, kind, point) =>
+            {
+                outcome.repaint = true;
+                let toggled = kind == MouseEventKind::Down(MouseButton::Left)
+                    && super::contains(self.hits.right_sidebar.toggle, point);
+                if toggled {
+                    self.invalidate_pane_surface();
+                    outcome.resize = true;
+                }
+            }
             MouseEventKind::Down(MouseButton::Right) => {
                 let pane_hit = self
                     .hits
@@ -1905,6 +1917,14 @@ impl ClientShellState {
                 }
             }
             MouseEventKind::Down(MouseButton::Left) => {
+                if self
+                    .hits
+                    .panes
+                    .iter()
+                    .any(|pane| super::contains(pane.rect, point))
+                {
+                    self.right_sidebar.focused = false;
+                }
                 if self.selection.take().is_some() {
                     outcome.repaint = true;
                 }

@@ -83,6 +83,18 @@ font-codepoint-map = U+EC1E,U+EC67,U+EC81-U+EC82=Symbols Nerd Font Mono
 In macOS Terminal, choose a full Nerd Font Mono 3.5 or later in **Settings →
 Profiles → Text → Font** if the symbols font alone does not provide fallback.
 
+## Right sidebar and TODOs
+
+Press the configured prefix followed by `t` (`Ctrl+B` by default, then `t`) to
+open or close the right sidebar. Click the edge chevron to reopen it, or the
+`×` in its header to close it. Opening the TODO tab focuses it; press `Esc` to
+return typing to the terminal. Press `n` to open the **Add TODO** popup, type a
+title, then press `Enter` to save or `Esc` to cancel. Use Up/Down to select.
+Press `Enter` to toggle the selected item. Enter or a click on the Completed
+header collapses or expands that section. Press `d` to remove the selected item.
+TODOs live in `state_dir/todos.json`, are shared
+across local client sessions, and expire seven days after completion.
+
 ## Build, test, and install
 
 On macOS or Linux, use the toolchain pinned in
