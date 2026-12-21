@@ -87,9 +87,11 @@ fn focused_last_overflow_tab_shows_its_full_label() {
         let frame = state
             .compose(133, 20)
             .expect("reporter's overflowing strip");
+        // The collapsed right-sidebar gutter now narrows the tab strip by one
+        // column. The new-tab control should still reach the tab bar's edge.
         assert_eq!(
-            state.hits.new_tab.right() - state.hits.tab_scroll_left.x,
-            107
+            state.hits.new_tab.right(),
+            state.layout(133, 20).tab_bar.right()
         );
         let rect = state
             .hits

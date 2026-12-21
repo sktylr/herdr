@@ -1,6 +1,17 @@
 use super::*;
 
 impl ClientShellState {
+    pub(super) fn toggle_right_sidebar(&mut self, outcome: &mut ClientShellInput) {
+        if !self.right_sidebar.available {
+            outcome.repaint = true;
+            return;
+        }
+        self.right_sidebar.toggle();
+        self.invalidate_pane_surface();
+        outcome.repaint = true;
+        outcome.resize = true;
+    }
+
     pub(super) fn record_binding(
         &mut self,
         binding: crate::input::KeybindMatch,
