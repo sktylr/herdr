@@ -20,6 +20,10 @@ pub fn version() -> String {
     }
 }
 
+pub fn is_source_fork() -> bool {
+    option_env!("HERDR_SOURCE_FORK") == Some("1")
+}
+
 pub fn is_preview() -> bool {
     channel() == "preview"
 }

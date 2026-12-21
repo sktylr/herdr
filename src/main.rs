@@ -613,7 +613,13 @@ fn main() -> io::Result<()> {
         println!("       herdr --remote <ssh-target> [--session <name>]");
         println!("       herdr session attach <name>");
         println!("       herdr completion zsh");
-        println!("       herdr update [--handoff]");
+        let update_description = if build_info::is_source_fork() {
+            println!("       herdr update");
+            "Show source upgrade instructions for this fork"
+        } else {
+            println!("       herdr update [--handoff]");
+            "Download and install the latest version"
+        };
         println!("       herdr channel set <stable|preview>");
         println!("       herdr machine <subcommand> ...");
         println!("       herdr server stop");
@@ -638,7 +644,7 @@ fn main() -> io::Result<()> {
                 "herdr status [server|client]",
                 "Show local client and running server status",
             ),
-            ("herdr update", "Download and install the latest version"),
+            ("herdr update", update_description),
             ("herdr completion zsh", "Generate shell completions for zsh"),
             (
                 "herdr server stop",
@@ -707,7 +713,11 @@ fn main() -> io::Result<()> {
         println!("  --remote <target>   Attach through SSH to a remote Herdr server");
         println!("  --remote-keybindings <local|server>");
         println!("                      Keybindings for --remote app attach (default: local)");
-        println!("  --handoff           Opt into live handoff for update or remote attach");
+        if build_info::is_source_fork() {
+            println!("  --handoff           Opt into live handoff for remote attach");
+        } else {
+            println!("  --handoff           Opt into live handoff for update or remote attach");
+        }
         println!("  --default-config    Print default configuration and exit");
         println!("  --skill             Print the agent skill file and exit");
         println!("  --version, -V       Print version and exit");

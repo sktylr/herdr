@@ -109,3 +109,8 @@ herdr
 Run `make install` again after syncing or changing branches to pick up that
 checkout's build. Restart the default server when you're ready to run the new
 binary.
+
+Builds from `make build` and `make install` check the upstream Herdr release
+feed. When a newer version is available, follow [Bring in upstream
+updates](#bring-in-upstream-updates), then run `make install` from the updated
+fork checkout. The fork's `herdr update` command displays these instructions.

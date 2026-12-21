@@ -114,9 +114,14 @@ fn write_requested_help(
 }
 
 fn update_command() -> Command {
-    Command::new("update")
-        .about("Download and install the latest version")
-        .arg(flag("handoff").help("Try live handoff after installing"))
+    let update = Command::new("update");
+    if crate::build_info::is_source_fork() {
+        update.about("Show source upgrade instructions for this fork")
+    } else {
+        update
+            .about("Download and install the latest version")
+            .arg(flag("handoff").help("Try live handoff after installing"))
+    }
 }
 
 fn status_command() -> Command {
