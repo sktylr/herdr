@@ -207,6 +207,11 @@ pub(super) enum ClientChromeDrag {
         source_workspace_id: String,
         target: Option<(Option<String>, u16)>,
     },
+    Machine {
+        source: ClientEndpointId,
+        dragged: bool,
+        indicator: Option<u16>,
+    },
     PaneSplit {
         hit: PaneSplitHit,
         tab_id: String,
@@ -886,6 +891,7 @@ pub(crate) struct ClientShellState {
     pub(super) selection_repaint_deadline: Option<std::time::Instant>,
     pub(super) hits: ShellHitMap,
     pub(super) endpoints: Vec<ClientShellEndpoint>,
+    pub(super) machine_order: Vec<String>,
     pub(super) active_endpoint_id: ClientEndpointId,
     pub(super) collapsed_endpoints: HashSet<ClientEndpointId>,
     pub(super) mode: ClientShellMode,
@@ -1052,6 +1058,7 @@ impl ClientShellState {
             selection_repaint_deadline: None,
             hits: ShellHitMap::default(),
             endpoints: vec![local_endpoint()],
+            machine_order: preferences.machine_order,
             active_endpoint_id: ClientEndpointId::Local,
             collapsed_endpoints: HashSet::new(),
             mode: ClientShellMode::Terminal,

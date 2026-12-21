@@ -321,6 +321,49 @@ impl ClientShellState {
         outcome.repaint = true;
     }
 
+    fn move_navigator_item(&mut self, down: bool, outcome: &mut ClientShellInput) {
+        let Some(ClientShellOverlay::Navigator(navigator)) = self.overlay.as_ref() else {
+            return;
+        };
+        let rows =
+            render::client_navigator_rows(&self.endpoints, &self.active_endpoint_id, navigator);
+        match super::aggregate_navigation::selected_navigator_target(&rows, navigator) {
+            Some(ClientNavigatorTarget::Machine { endpoint_id }) => {
+                let Some(index) = self
+                    .endpoints
+                    .iter()
+                    .position(|machine| machine.endpoint_id == endpoint_id)
+                else {
+                    return;
+                };
+                let Some(neighbor) = (if down {
+                    index.checked_add(1)
+                } else {
+                    index.checked_sub(1)
+                }) else {
+                    return;
+                };
+                if neighbor < self.endpoints.len() {
+                    let before = self
+                        .endpoints
+                        .get(neighbor + usize::from(down))
+                        .map(|machine| machine.endpoint_id.clone());
+                    self.move_machine_before(&endpoint_id, before.as_ref(), outcome);
+                }
+            }
+            Some(ClientNavigatorTarget::Workspace {
+                endpoint_id,
+                workspace_id,
+            }) if endpoint_id == self.active_endpoint_id => {
+                if let Some(method) = self.workspace_step_method(&workspace_id, down) {
+                    self.push_endpoint_method(method, outcome);
+                    outcome.repaint = true;
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn workspace_action_id(&self) -> Option<String> {
         self.navigate_workspace_id
             .as_ref()
@@ -683,6 +726,10 @@ impl ClientShellState {
                     outcome.repaint = true;
                     return;
                 }
+                return;
+            }
+            if matches!(code, KeyCode::Up | KeyCode::Down) && modifiers == KeyModifiers::SHIFT {
+                self.move_navigator_item(code == KeyCode::Down, outcome);
                 return;
             }
             if matches!(code, KeyCode::Left | KeyCode::Right) && modifiers.is_empty() {

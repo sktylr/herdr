@@ -75,7 +75,10 @@ impl ClientShellState {
                 .or_else(|| pending_workspace_highlight.map(|pending| &pending.target)),
             reveal_navigation_workspace: &mut self.reveal_navigation_workspace,
             dragged_workspace_id: None,
-            workspace_drop_indicator_row: None,
+            workspace_drop_indicator_row: match &self.chrome_drag {
+                Some(ClientChromeDrag::Machine { indicator, .. }) => *indicator,
+                _ => None,
+            },
         };
         super::endpoint_sidebar::render(
             &mut buffer,
@@ -194,6 +197,7 @@ impl ClientShellState {
                 Some(source_workspace_id.as_str()),
                 target.as_ref().map(|(_, row)| *row),
             ),
+            Some(ClientChromeDrag::Machine { indicator, .. }) => (None, *indicator),
             _ => (None, None),
         };
         let mut buffer = Buffer::empty(Rect::new(0, 0, cols, rows));

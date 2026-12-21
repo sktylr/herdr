@@ -23,6 +23,47 @@ impl WorkspaceNavigationTarget {
 }
 
 impl ClientShellState {
+    pub(super) fn workspace_step_method(
+        &self,
+        workspace_id: &str,
+        down: bool,
+    ) -> Option<crate::api::schema::Method> {
+        let snapshot = self.snapshot.as_deref()?;
+        let mut roots = workspace_move_roots(snapshot);
+        let workspace = roots
+            .iter()
+            .copied()
+            .find(|workspace| workspace.workspace_id == workspace_id)?;
+        roots.dedup_by(|left, right| {
+            left.worktree
+                .as_ref()
+                .zip(right.worktree.as_ref())
+                .is_some_and(|(left, right)| left.key == right.key)
+        });
+        let index = roots
+            .iter()
+            .position(|root| root.workspace_id == workspace_id)
+            .or_else(|| {
+                roots.iter().position(|root| {
+                    workspace
+                        .worktree
+                        .as_ref()
+                        .zip(root.worktree.as_ref())
+                        .is_some_and(|(source, root)| source.key == root.key)
+                })
+            })?;
+        let neighbor = if down {
+            index.checked_add(1)
+        } else {
+            index.checked_sub(1)
+        }?;
+        roots.get(neighbor)?;
+        let before = roots
+            .get(neighbor + usize::from(down))
+            .map(|root| root.workspace_id.as_str());
+        self.workspace_move_method(&roots[index].workspace_id, before)
+    }
+
     pub(crate) fn tick_workspace_highlight(&mut self, now: std::time::Instant) -> bool {
         if self
             .pending_workspace_highlight
@@ -197,4 +238,18 @@ impl ClientShellState {
         }
         outcome.repaint = true;
     }
+}
+
+pub(super) fn workspace_move_roots(snapshot: &ClientShellSnapshot) -> Vec<&ClientShellWorkspace> {
+    render::workspace_entries(snapshot, &HashSet::new())
+        .into_iter()
+        .filter(|entry| !entry.indented)
+        .map(|entry| &snapshot.workspaces[entry.index])
+        .filter(|workspace| {
+            !workspace
+                .worktree
+                .as_ref()
+                .is_some_and(|worktree| worktree.is_linked_worktree)
+        })
+        .collect()
 }
