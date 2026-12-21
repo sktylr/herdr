@@ -2,6 +2,10 @@
 
 Terminal based agent runtime for coding agents.
 
+## Fork-specific guidance
+
+When working in the `sktylr/herdr` fork, read [FORK.md](FORK.md) before choosing a branch, committing, or working with upstream. It contains the fork's branch layout, commit trailers, feature workflow, and upstream sync guidance. Follow it alongside the universal rules below.
+
 ## Scope and Audience
 
 These instructions are layered.
