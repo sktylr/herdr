@@ -292,9 +292,14 @@ fn click_machine(state: &mut ClientShellState, id: &ClientEndpointId, badge: boo
         row,
         modifiers: KeyModifiers::NONE,
     };
-    state
-        .handle_raw_events(vec![RawInputEvent::Mouse(mouse)])
-        .repaint
+    let mut events = vec![RawInputEvent::Mouse(mouse)];
+    if !badge {
+        events.push(RawInputEvent::Mouse(MouseEvent {
+            kind: MouseEventKind::Up(MouseButton::Left),
+            ..mouse
+        }));
+    }
+    state.handle_raw_events(events).repaint
 }
 
 #[test]
@@ -950,15 +955,20 @@ fn machine_navigation_does_not_require_a_local_snapshot_or_surface() {
             .unwrap()
             .rect;
         let mut outcome = ClientShellInput::default();
-        state.handle_mouse(
-            crossterm::event::MouseEvent {
-                kind: MouseEventKind::Down(MouseButton::Left),
-                column: hit.x + 5,
-                row: hit.y,
-                modifiers: KeyModifiers::NONE,
-            },
-            &mut outcome,
-        );
+        for kind in [
+            MouseEventKind::Down(MouseButton::Left),
+            MouseEventKind::Up(MouseButton::Left),
+        ] {
+            state.handle_mouse(
+                MouseEvent {
+                    kind,
+                    column: hit.x + 5,
+                    row: hit.y,
+                    modifiers: KeyModifiers::NONE,
+                },
+                &mut outcome,
+            );
+        }
         assert!(
             matches!(outcome.actions.as_slice(), [ClientShellAction::ActivateEndpoint { endpoint_id, .. }] if endpoint_id == &remote)
         );
@@ -1986,11 +1996,19 @@ fn clicking_remote_machine_name_requests_activation_without_mutating_projection(
         .find(|hit| hit.endpoint_id == endpoint_id)
         .expect("remote endpoint hit")
         .rect;
-    let outcome = state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
+    let press = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
         column: hit.x + 3,
         row: hit.y,
         modifiers: KeyModifiers::empty(),
+    };
+    assert!(state
+        .handle_raw_events(vec![RawInputEvent::Mouse(press)])
+        .actions
+        .is_empty());
+    let outcome = state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
+        kind: MouseEventKind::Up(MouseButton::Left),
+        ..press
     })]);
     assert!(matches!(
         outcome.actions.as_slice(),

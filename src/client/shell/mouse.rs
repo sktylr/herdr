@@ -5,6 +5,32 @@ const SELECTION_AUTOSCROLL_INTERVAL: std::time::Duration = std::time::Duration::
 const SELECTION_REPAINT_INTERVAL: std::time::Duration = std::time::Duration::from_millis(16);
 
 impl ClientShellState {
+    fn machine_drop_at(
+        &self,
+        point: (u16, u16),
+        source: &ClientEndpointId,
+    ) -> Option<(Option<&ClientEndpointId>, u16)> {
+        let target = self
+            .hits
+            .machines
+            .iter()
+            .find(|hit| &hit.endpoint_id != source && super::contains(hit.rect, point))?;
+        let source_index = self
+            .endpoints
+            .iter()
+            .position(|endpoint| &endpoint.endpoint_id == source)?;
+        let target_index = self
+            .endpoints
+            .iter()
+            .position(|endpoint| endpoint.endpoint_id == target.endpoint_id)?;
+        let after = target_index > source_index;
+        let before = self
+            .endpoints
+            .get(target_index + usize::from(after))
+            .map(|endpoint| &endpoint.endpoint_id);
+        Some((before, target.rect.y + u16::from(after)))
+    }
+
     fn set_sidebar_width_from_column(&mut self, column: u16, outcome: &mut ClientShellInput) {
         let (min, max) = crate::config::validated_sidebar_bounds(
             self.config.sidebar_min_width,
@@ -570,7 +596,7 @@ impl ClientShellState {
             .map(|(_, target)| target)
     }
 
-    fn workspace_move_method(
+    pub(super) fn workspace_move_method(
         &self,
         source_workspace_id: &str,
         before_workspace_id: Option<&str>,
@@ -590,16 +616,7 @@ impl ClientShellState {
         if before_workspace_id == Some(source_workspace_id) {
             return None;
         }
-        let roots = snapshot
-            .workspaces
-            .iter()
-            .filter(|workspace| {
-                !workspace
-                    .worktree
-                    .as_ref()
-                    .is_some_and(|worktree| worktree.is_linked_worktree)
-            })
-            .collect::<Vec<_>>();
+        let roots = super::workspace_navigation::workspace_move_roots(snapshot);
         let source_position = roots
             .iter()
             .position(|workspace| workspace.workspace_id == source_workspace_id)?;
@@ -618,6 +635,33 @@ impl ClientShellState {
             return None;
         }
 
+        let before_workspace_id = before_workspace_id.map(|id| {
+            let Some(worktree) = remaining
+                .get(insert_position)
+                .and_then(|workspace| workspace.worktree.as_ref())
+            else {
+                return id;
+            };
+            let mut members = snapshot.workspaces.iter().filter(|workspace| {
+                workspace
+                    .worktree
+                    .as_ref()
+                    .is_some_and(|candidate| candidate.key == worktree.key)
+            });
+            // A linked workspace can precede its group's first visible parent.
+            if members.clone().any(|workspace| {
+                workspace
+                    .worktree
+                    .as_ref()
+                    .is_some_and(|tree| tree.is_linked_worktree)
+            }) {
+                members
+                    .next()
+                    .map_or(id, |workspace| workspace.workspace_id.as_str())
+            } else {
+                id
+            }
+        });
         if let Some(worktree) = source.worktree.as_ref() {
             let workspace_ids = std::iter::once(source.workspace_id.clone())
                 .chain(
@@ -1181,6 +1225,22 @@ impl ClientShellState {
                     outcome.repaint = true;
                     return;
                 }
+                Some(ClientChromeDrag::Machine { source, .. }) => {
+                    let indicator = self
+                        .machine_drop_at(point, source)
+                        .map(|(_, indicator)| indicator);
+                    if let Some(ClientChromeDrag::Machine {
+                        indicator: current,
+                        dragged,
+                        ..
+                    }) = &mut self.chrome_drag
+                    {
+                        *current = indicator;
+                        *dragged = true;
+                    }
+                    outcome.repaint = true;
+                    return;
+                }
                 None => {}
             }
             if let Some(press) = self.workspace_press.as_ref() {
@@ -1272,6 +1332,24 @@ impl ClientShellState {
                             }
                         }
                         outcome.repaint = true;
+                    }
+                    ClientChromeDrag::Machine {
+                        source, dragged, ..
+                    } => {
+                        if dragged {
+                            if let Some((before, _)) = self.machine_drop_at(point, &source) {
+                                let before = before.cloned();
+                                self.move_machine_before(&source, before.as_ref(), outcome);
+                            }
+                            outcome.repaint = true;
+                        } else if self.hits.machines.iter().any(|hit| {
+                            hit.endpoint_id == source
+                                && super::contains(hit.rect, point)
+                                && !super::contains(hit.collapse_toggle, point)
+                                && !super::contains(hit.status_badge, point)
+                        }) {
+                            self.handle_endpoint_machine_click(point, outcome);
+                        }
                     }
                     ClientChromeDrag::PaneScrollbar {
                         hit,
@@ -1953,6 +2031,18 @@ impl ClientShellState {
                     self.agent_panel_sort_manual = true;
                     self.persist_chrome_preferences(outcome);
                     outcome.repaint = true;
+                    return;
+                }
+                if let Some(hit) = self.hits.machines.iter().find(|hit| {
+                    super::contains(hit.rect, point)
+                        && !super::contains(hit.collapse_toggle, point)
+                        && !super::contains(hit.status_badge, point)
+                }) {
+                    self.chrome_drag = Some(ClientChromeDrag::Machine {
+                        source: hit.endpoint_id.clone(),
+                        dragged: false,
+                        indicator: None,
+                    });
                     return;
                 }
                 if self.handle_endpoint_machine_click(point, outcome) {

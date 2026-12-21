@@ -91,6 +91,21 @@ impl ClientShellState {
             });
         }
 
+        if !self.machine_order.is_empty() {
+            let ranks: HashMap<_, _> = self
+                .machine_order
+                .iter()
+                .enumerate()
+                .map(|(index, id)| (id.as_str(), index))
+                .collect();
+            next.sort_by_cached_key(|endpoint| {
+                ranks
+                    .get(endpoint.endpoint_id.storage_key().as_str())
+                    .copied()
+                    .unwrap_or(usize::MAX)
+            });
+        }
+
         if !next
             .iter()
             .any(|endpoint| endpoint.endpoint_id == self.active_endpoint_id)
@@ -102,6 +117,48 @@ impl ClientShellState {
                 .any(|endpoint| &endpoint.endpoint_id == endpoint_id)
         });
         self.endpoints = next;
+    }
+
+    pub(super) fn move_machine_before(
+        &mut self,
+        source: &ClientEndpointId,
+        before: Option<&ClientEndpointId>,
+        outcome: &mut ClientShellInput,
+    ) -> bool {
+        let Some(source_index) = self
+            .endpoints
+            .iter()
+            .position(|endpoint| &endpoint.endpoint_id == source)
+        else {
+            return false;
+        };
+        let insertion = match before {
+            Some(id) => {
+                let Some(index) = self
+                    .endpoints
+                    .iter()
+                    .position(|endpoint| &endpoint.endpoint_id == id)
+                else {
+                    return false;
+                };
+                index
+            }
+            None => self.endpoints.len(),
+        };
+        let destination = insertion - usize::from(insertion > source_index);
+        if destination == source_index {
+            return false;
+        }
+        let endpoint = self.endpoints.remove(source_index);
+        self.endpoints.insert(destination, endpoint);
+        self.machine_order = self
+            .endpoints
+            .iter()
+            .map(|endpoint| endpoint.endpoint_id.storage_key())
+            .collect();
+        self.persist_chrome_preferences(outcome);
+        outcome.repaint = true;
+        true
     }
 
     pub(crate) fn select_unavailable_local(&mut self) {
