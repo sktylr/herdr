@@ -50,6 +50,9 @@ impl ClientContextMenuOverlay {
                 item("Rename", Action::Rename),
                 item("Close", Action::Close),
             ],
+            ClientContextMenuTarget::Agent { .. } => {
+                vec![item("Mark unread", Action::MarkAgentUnread)]
+            }
             ClientContextMenuTarget::Pane {
                 source_pane_id,
                 has_manual_label,
@@ -201,6 +204,12 @@ impl ClientShellState {
                 tab_id,
                 workspace_id,
             } => self.activate_tab_context_action(tab_id, workspace_id, action, outcome),
+            ClientContextMenuTarget::Agent {
+                endpoint_id,
+                pane_id,
+            } => {
+                self.mark_agent_unread(&endpoint_id, &pane_id);
+            }
             ClientContextMenuTarget::Pane {
                 pane_id,
                 workspace_id,

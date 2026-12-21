@@ -2185,6 +2185,70 @@ fn context_menu_lookup_ignores_inactive_endpoint_workspaces() {
 }
 
 #[test]
+fn mark_unread_targets_the_clicked_endpoint_or_focused_pane() {
+    let (mut state, remote) = state_with_scrollable_agents();
+    let (row, _, pane_id) = state
+        .hits
+        .endpoint_agents
+        .iter()
+        .find(|(_, endpoint, _)| endpoint == &remote)
+        .unwrap()
+        .clone();
+    let click = |button, rect: Rect| {
+        RawInputEvent::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(button),
+            column: rect.x,
+            row: rect.y,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+    state.handle_raw_events(vec![click(MouseButton::Right, row)]);
+    let frame = state.compose(100, 17).unwrap();
+    assert!(frame_rows(&frame)
+        .iter()
+        .any(|row| row.contains("Mark unread")));
+    let item = state.hits.context_menu_rows[0].0;
+    state.handle_raw_events(vec![click(MouseButton::Left, item)]);
+    assert_eq!(state.active_endpoint_id, ClientEndpointId::Local);
+    for (endpoint, expected) in state
+        .endpoints
+        .iter()
+        .zip([AgentStatus::Idle, AgentStatus::Done])
+    {
+        assert!(endpoint
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .agents
+            .iter()
+            .any(|agent| agent.pane_id == pane_id && agent.agent_status == expected));
+    }
+
+    state.set_endpoint_catalog(&[]);
+    assert!(state.handle_input_bytes(b"\x02u").actions.is_empty());
+    let agents = &state.snapshot.as_ref().unwrap().agents;
+    assert_eq!(agents[0].agent_status, AgentStatus::Done);
+    assert_eq!(agents[1].agent_status, AgentStatus::Idle);
+
+    state.workspace_scroll = 0;
+    state.compose(100, 28).unwrap();
+    let focused = state.hits.agents[0].0;
+    state.handle_raw_events(vec![click(MouseButton::Left, focused)]);
+    let mut projection = state.snapshot.clone().unwrap();
+    assert_eq!(projection.agents[0].agent_status, AgentStatus::Idle);
+
+    // Keep focus on the same pane after its agent exits.
+    projection.revision += 1;
+    projection.agents.remove(0);
+    state.set_snapshot(projection);
+    assert!(state.handle_input_bytes(b"\x02u").actions.is_empty());
+    let agents = &state.snapshot.as_ref().unwrap().agents;
+    assert!(agents
+        .iter()
+        .all(|agent| agent.agent_status == AgentStatus::Idle));
+}
+
+#[test]
 fn future_surface_waits_for_its_exact_snapshot_revision() {
     let (mut state, _) = state_with_remote();
     let mut future = surface();

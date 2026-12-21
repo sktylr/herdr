@@ -9,6 +9,8 @@ pub(super) struct EndpointAgentPresentation {
     acknowledged: HashMap<String, u64>,
     completed: HashMap<String, u64>,
     working: HashSet<String>,
+    // The value holds the mark through passive frames while the pane stays focused.
+    manually_unread: HashMap<String, bool>,
     pending_completions: Option<(
         Option<u64>,
         crate::protocol::endpoint::EndpointAgentCompletions,
@@ -50,6 +52,7 @@ impl EndpointAgentPresentation {
             self.acknowledged.clear();
             self.completed.clear();
             self.working.clear();
+            self.manually_unread.clear();
             self.acknowledged.extend(
                 snapshot
                     .agents
@@ -68,6 +71,10 @@ impl EndpointAgentPresentation {
             .retain(|pane_id, _| pane_ids.contains(pane_id.as_str()));
         self.working
             .retain(|pane_id| pane_ids.contains(pane_id.as_str()));
+        self.manually_unread.retain(|pane_id, held| {
+            *held &= snapshot.focused_pane_id.as_ref() == Some(pane_id);
+            pane_ids.contains(pane_id.as_str())
+        });
         let completions = self
             .pending_completions
             .take()
@@ -129,7 +136,12 @@ impl EndpointAgentPresentation {
             return false;
         }
 
-        let mut changed = false;
+        let mut changed = !self.manually_unread.is_empty()
+            && snapshot.focused_pane_id.as_deref().is_some_and(|pane_id| {
+                self.manually_unread.get(pane_id) == Some(&false)
+                    && surface.panes.iter().any(|pane| pane.pane_id == pane_id)
+                    && self.manually_unread.remove(pane_id).is_some()
+            });
         for pane in &surface.panes {
             let Some(agent) = snapshot
                 .agents
@@ -154,11 +166,50 @@ impl EndpointAgentPresentation {
     }
 
     pub(super) fn seen(&self, agent: &ClientShellAgent) -> bool {
-        self.completed.get(&agent.pane_id).is_none_or(|completion| {
-            self.acknowledged
-                .get(&agent.pane_id)
-                .is_some_and(|sequence| sequence >= completion)
-        })
+        !self.manually_unread.contains_key(&agent.pane_id)
+            && self.completed.get(&agent.pane_id).is_none_or(|completion| {
+                self.acknowledged
+                    .get(&agent.pane_id)
+                    .is_some_and(|sequence| sequence >= completion)
+            })
+    }
+
+    pub(super) fn mark_unread(
+        &mut self,
+        snapshot: &mut ClientShellSnapshot,
+        pane_id: &str,
+        active: bool,
+    ) -> bool {
+        let Some(agent) = snapshot
+            .agents
+            .iter_mut()
+            .find(|agent| agent.pane_id == pane_id)
+        else {
+            return false;
+        };
+        let held = active && snapshot.focused_pane_id.as_deref() == Some(pane_id);
+        if self
+            .manually_unread
+            .insert(pane_id.to_owned(), held)
+            .is_some()
+        {
+            return false;
+        }
+        agent.agent_status = self.projected_status(agent);
+        project_aggregate_status(snapshot);
+        true
+    }
+
+    pub(super) fn release_unread_focus(&mut self) {
+        for held in self.manually_unread.values_mut() {
+            *held = false;
+        }
+    }
+
+    pub(super) fn release_unread_focus_for(&mut self, pane_id: &str) -> bool {
+        self.manually_unread
+            .get_mut(pane_id)
+            .is_some_and(std::mem::take)
     }
 
     fn projected_status(&self, agent: &ClientShellAgent) -> AgentStatus {
@@ -210,8 +261,8 @@ mod tests {
     fn agent(status: AgentStatus, sequence: u64) -> ClientShellAgent {
         ClientShellAgent {
             pane_id: "agent-pane".into(),
-            workspace_id: "workspace".into(),
-            tab_id: "tab".into(),
+            workspace_id: "ws_1".into(),
+            tab_id: "tab_1".into(),
             name: None,
             display_agent: None,
             agent: None,
@@ -281,6 +332,32 @@ mod tests {
         presentation.project_snapshot(&mut snapshot);
 
         assert_eq!(snapshot.agents[0].agent_status, AgentStatus::Idle);
+    }
+
+    #[test]
+    fn manual_unread_survives_frames_until_the_agent_is_focused_again() {
+        let mut presentation = EndpointAgentPresentation::default();
+        let mut current = snapshot(AgentStatus::Working, 4, 1);
+        current.focused_pane_id = Some("agent-pane".into());
+        presentation.project_snapshot(&mut current);
+
+        assert!(presentation.mark_unread(&mut current, "agent-pane", true));
+        assert_eq!(current.agents[0].agent_status, AgentStatus::Working);
+        assert!(!presentation.seen(&current.agents[0]));
+        assert!(!presentation.acknowledge_surface(&mut current, &surface(1), Some(true)));
+
+        presentation.receive_completions(None, completions(&current.boot_id, 2, None));
+        let mut unfocused = snapshot(AgentStatus::Idle, 5, 2);
+        presentation.project_snapshot(&mut unfocused);
+        assert_eq!(unfocused.agents[0].agent_status, AgentStatus::Done);
+        assert_eq!(unfocused.tabs[0].agent_status, AgentStatus::Done);
+
+        let mut returned = snapshot(AgentStatus::Idle, 5, 3);
+        returned.focused_pane_id = Some("agent-pane".into());
+        presentation.project_snapshot(&mut returned);
+        assert!(presentation.acknowledge_surface(&mut returned, &surface(3), Some(true)));
+        assert_eq!(returned.agents[0].agent_status, AgentStatus::Idle);
+        assert_eq!(returned.tabs[0].agent_status, AgentStatus::Idle);
     }
 
     fn assert_idle_sequence(states: &[(AgentStatus, u64)]) {

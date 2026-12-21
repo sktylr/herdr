@@ -403,6 +403,7 @@ pub struct Keybinds {
     pub resize_pane_up: ActionKeybinds,
     pub resize_pane_right: ActionKeybinds,
     pub toggle_sidebar: ActionKeybinds,
+    pub mark_agent_unread: ActionKeybinds,
     pub custom_commands: Vec<CustomCommandKeybind>,
 }
 
@@ -586,6 +587,7 @@ impl Config {
             resize_pane_up: empty_action!(),
             resize_pane_right: empty_action!(),
             toggle_sidebar: empty_action!(),
+            mark_agent_unread: empty_action!(),
             custom_commands: Vec::new(),
         };
 
@@ -734,6 +736,7 @@ impl Config {
             apply_action!(keybinds.resize_pane_up, resize_pane_up, source);
             apply_action!(keybinds.resize_pane_right, resize_pane_right, source);
             apply_action!(keybinds.toggle_sidebar, toggle_sidebar, source);
+            apply_action!(keybinds.mark_agent_unread, mark_agent_unread, source);
 
             if source == field_source!(indexed) {
                 append_legacy_indexed_bindings(
@@ -2507,17 +2510,19 @@ swap_pane_right = "prefix+shift+l"
     }
 
     #[test]
-    fn custom_command_with_description_parses() {
+    fn custom_command_with_description_displaces_mark_agent_unread_default() {
         let config: Config = toml::from_str(
             r#"
 [[keys.command]]
-key = "prefix+y"
+key = "prefix+u"
 command = "echo hello"
 description = "say hello"
 "#,
         )
         .unwrap();
+        assert!(config.collect_diagnostics().is_empty());
         let keybinds = config.keybinds();
+        assert!(keybinds.mark_agent_unread.bindings.is_empty());
         assert_eq!(keybinds.custom_commands.len(), 1);
         assert_eq!(
             keybinds.custom_commands[0].description,

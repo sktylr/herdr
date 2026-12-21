@@ -95,6 +95,9 @@ impl ClientShellState {
         else {
             return false;
         };
+        if endpoint_id == self.active_endpoint_id {
+            outcome.repaint |= self.reopen_focused_agent(&pane_id);
+        }
         self.focus_or_activate(
             endpoint_id,
             ClientEndpointFocusTarget::Pane(pane_id),

@@ -216,7 +216,7 @@ impl ClientShellState {
     pub(crate) fn activate_endpoint_projection(&mut self, endpoint_id: &ClientEndpointId) -> bool {
         let Some(endpoint) = self
             .endpoints
-            .iter()
+            .iter_mut()
             .find(|endpoint| &endpoint.endpoint_id == endpoint_id)
         else {
             return false;
@@ -231,6 +231,7 @@ impl ClientShellState {
         let switching_endpoint = endpoint_id != &self.active_endpoint_id;
         let workspace_scroll = self.workspace_scroll;
         if switching_endpoint {
+            endpoint.agent_presentation.release_unread_focus();
             self.active_endpoint_id = endpoint_id.clone();
             self.pane_surface = None;
             self.pending_pane_surface = None;
@@ -646,7 +647,51 @@ impl ClientShellState {
         }
     }
 
-    pub(crate) fn acknowledge_active_surface_agents(&mut self, surface: &PaneSurfaceFrame) -> bool {
+    pub(super) fn mark_agent_unread(
+        &mut self,
+        endpoint_id: &ClientEndpointId,
+        pane_id: &str,
+    ) -> bool {
+        let Some(endpoint) = self
+            .endpoints
+            .iter_mut()
+            .find(|endpoint| &endpoint.endpoint_id == endpoint_id)
+        else {
+            return false;
+        };
+        let Some(snapshot) = endpoint.snapshot.as_deref_mut() else {
+            return false;
+        };
+        let active = endpoint_id == &self.active_endpoint_id;
+        let changed = endpoint
+            .agent_presentation
+            .mark_unread(snapshot, pane_id, active);
+        if changed && active {
+            self.snapshot = endpoint.snapshot.clone();
+        }
+        changed
+    }
+
+    pub(super) fn reopen_focused_agent(&mut self, pane_id: &str) -> bool {
+        let released = self
+            .endpoints
+            .iter_mut()
+            .find(|endpoint| endpoint.endpoint_id == self.active_endpoint_id)
+            .is_some_and(|endpoint| {
+                endpoint
+                    .agent_presentation
+                    .release_unread_focus_for(pane_id)
+            });
+        released && self.acknowledge_active_surface_agents(None)
+    }
+
+    pub(super) fn acknowledge_active_surface_agents(
+        &mut self,
+        surface: Option<&PaneSurfaceFrame>,
+    ) -> bool {
+        let Some(surface) = surface.or(self.pane_surface.as_ref()) else {
+            return false;
+        };
         let Some(index) = self
             .endpoints
             .iter()

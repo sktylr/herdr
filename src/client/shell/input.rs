@@ -318,9 +318,7 @@ impl ClientShellState {
                     self.outer_focused = Some(true);
                     outcome.query_host_appearance = true;
                     outcome.repaint |= self.config.redraw_on_focus_gained;
-                    if let Some(surface) = self.pane_surface.clone() {
-                        outcome.repaint |= self.acknowledge_active_surface_agents(&surface);
-                    }
+                    outcome.repaint |= self.acknowledge_active_surface_agents(None);
                     outcome
                         .requests
                         .push(ClientMessage::ClientShellFocus { focused: true });
