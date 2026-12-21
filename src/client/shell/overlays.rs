@@ -231,7 +231,9 @@ fn panel(
     let border = Style::default().fg(c).bg(bg).remove_modifier(Modifier::DIM);
     for y in a.y..a.bottom() {
         for x in a.x..a.right() {
-            b[(x, y)].set_symbol(" ").set_style(background);
+            let cell = &mut b[(x, y)];
+            cell.reset();
+            cell.set_style(background);
         }
     }
     for x in a.x..a.right() {
@@ -261,6 +263,38 @@ fn panel(
     }
     Some(Rect::new(a.x + 1, a.y + 1, a.width - 2, a.height - 2))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panel_resets_cells_only_within_its_coverage() {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 6, 4));
+        let inherited = Style::default()
+            .add_modifier(Modifier::UNDERLINED | Modifier::DIM)
+            .fg(ratatui::style::Color::Red);
+        buffer[(2, 2)].set_symbol("x").set_style(inherited);
+        buffer[(5, 3)].set_symbol("y").set_style(inherited);
+
+        panel(
+            &mut buffer,
+            Rect::new(1, 1, 3, 3),
+            ratatui::style::Color::Blue,
+            ratatui::style::Color::Black,
+        );
+
+        let covered = &buffer[(2, 2)];
+        assert_eq!(covered.symbol(), " ");
+        assert!(!covered.modifier.contains(Modifier::UNDERLINED));
+        assert!(!covered.modifier.contains(Modifier::DIM));
+        let outside = &buffer[(5, 3)];
+        assert_eq!(outside.symbol(), "y");
+        assert!(outside.modifier.contains(Modifier::UNDERLINED));
+        assert!(outside.modifier.contains(Modifier::DIM));
+    }
+}
+
 fn popup(a: Rect, w: u16, h: u16) -> Option<Rect> {
     popup_with_width_cap(a, w, h, 4)
 }
