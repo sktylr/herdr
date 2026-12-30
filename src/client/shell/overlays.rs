@@ -769,6 +769,7 @@ fn render_navigator_overlay(
                 ClientNavigatorFilter::Working => "working",
                 ClientNavigatorFilter::Idle => "idle",
                 ClientNavigatorFilter::Done => "done",
+                ClientNavigatorFilter::NeedsAttention => "needs attention",
             }
         )
     } else if n.query.is_empty() {
@@ -991,10 +992,12 @@ fn render_navigator_overlay(
             }
         }
         let machine_status = match &r.target {
-            ClientNavigatorTarget::Machine { endpoint_id } if !endpoint_id.is_local() => endpoints
-                .iter()
-                .find(|endpoint| &endpoint.endpoint_id == endpoint_id)
-                .map(|endpoint| endpoint.status),
+            ClientNavigatorTarget::Machine { endpoint_id, .. } if !endpoint_id.is_local() => {
+                endpoints
+                    .iter()
+                    .find(|endpoint| &endpoint.endpoint_id == endpoint_id)
+                    .map(|endpoint| endpoint.status)
+            }
             _ => None,
         };
         if let Some(status) = machine_status {
@@ -1057,7 +1060,7 @@ fn render_navigator_overlay(
         if n.search_focused {
             " search type · move ↑↓/ctrl+n/p · open enter · back esc"
         } else {
-            " ↑↓/j/k rows · ←→ workspace · / search · a/b/w/i/d filter · enter open · esc close"
+            " ↑↓/j/k rows · ←→ workspace · / search · a/b/w/i/d/n filter · enter open · esc close"
         },
         Style::default().fg(p.overlay0).bg(p.panel_bg),
     );

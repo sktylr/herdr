@@ -273,13 +273,42 @@ pub(super) fn navigator_rows(
     active_endpoint_id: &ClientEndpointId,
     navigator: &ClientNavigatorOverlay,
 ) -> Vec<ClientNavigatorRow> {
+    let groups: &[Option<ClientNavigatorAttention>] =
+        if navigator.filter == Some(ClientNavigatorFilter::NeedsAttention) {
+            &[
+                Some(ClientNavigatorAttention::Blocked),
+                Some(ClientNavigatorAttention::Unread),
+            ]
+        } else {
+            &[None]
+        };
+    let mut rows = Vec::new();
+    for &attention in groups {
+        append_navigator_rows(
+            &mut rows,
+            endpoints,
+            active_endpoint_id,
+            navigator,
+            attention,
+        );
+    }
+    rows
+}
+
+fn append_navigator_rows(
+    rows: &mut Vec<ClientNavigatorRow>,
+    endpoints: &[ClientShellEndpoint],
+    active_endpoint_id: &ClientEndpointId,
+    navigator: &ClientNavigatorOverlay,
+    attention: Option<ClientNavigatorAttention>,
+) {
     let query = navigator.query.trim().to_lowercase();
     let filter = |status| match navigator.filter {
         Some(ClientNavigatorFilter::Blocked) => status == crate::api::schema::AgentStatus::Blocked,
         Some(ClientNavigatorFilter::Working) => status == crate::api::schema::AgentStatus::Working,
         Some(ClientNavigatorFilter::Idle) => status == crate::api::schema::AgentStatus::Idle,
         Some(ClientNavigatorFilter::Done) => status == crate::api::schema::AgentStatus::Done,
-        None => true,
+        Some(ClientNavigatorFilter::NeedsAttention) | None => true,
     };
     let words = query.split_whitespace().collect::<Vec<_>>();
     let text = |value: &str| {
@@ -292,10 +321,11 @@ pub(super) fn navigator_rows(
     let filtering = navigator.filter.is_some() || !query.is_empty();
     let federated = endpoints.len() > 1;
     let depth_offset = u8::from(federated);
-    let mut rows = Vec::new();
-
     for endpoint in endpoints {
         let stale = endpoint.status != ClientEndpointStatus::Online;
+        if stale && attention.is_some() {
+            continue;
+        }
         let endpoint_query_matches = !query.is_empty() && text(&endpoint.label);
         let mut endpoint_rows = Vec::new();
         if let Some(snapshot) = endpoint.snapshot.as_deref() {
@@ -343,6 +373,20 @@ pub(super) fn navigator_rows(
                             .map_or(crate::api::schema::AgentStatus::Unknown, |agent| {
                                 agent.agent_status
                             });
+                        let blocked = status == crate::api::schema::AgentStatus::Blocked;
+                        let eligible = match attention {
+                            Some(ClientNavigatorAttention::Blocked) => blocked,
+                            Some(ClientNavigatorAttention::Unread) => {
+                                !blocked
+                                    && agent.is_some_and(|agent| {
+                                        !endpoint.agent_presentation.seen(agent)
+                                    })
+                            }
+                            None => filter(status),
+                        };
+                        if !eligible {
+                            continue;
+                        }
                         let agent_kind = agent.and_then(|agent| {
                             agent.agent.as_deref().or(agent.display_agent.as_deref())
                         });
@@ -380,17 +424,16 @@ pub(super) fn navigator_rows(
                             .as_deref()
                             .or(pane.cwd.as_deref())
                             .unwrap_or_default();
-                        if filter(status)
-                            && (tab_matches
-                                || text(&label)
-                                || text(meta)
-                                || pane.cwd.as_deref().is_some_and(text)
-                                || agent_kind.is_some_and(text)
-                                || title.is_some_and(text)
-                                || agent
-                                    .and_then(|agent| agent.display_agent.as_deref())
-                                    .is_some_and(text)
-                                || text(&pane.pane_id))
+                        if tab_matches
+                            || text(&label)
+                            || text(meta)
+                            || pane.cwd.as_deref().is_some_and(text)
+                            || agent_kind.is_some_and(text)
+                            || title.is_some_and(text)
+                            || agent
+                                .and_then(|agent| agent.display_agent.as_deref())
+                                .is_some_and(text)
+                            || text(&pane.pane_id)
                         {
                             children.push(ClientNavigatorRow {
                                 depth: 1 + depth_offset,
@@ -429,13 +472,17 @@ pub(super) fn navigator_rows(
                         target: ClientNavigatorTarget::Workspace {
                             endpoint_id: endpoint.endpoint_id.clone(),
                             workspace_id: workspace.workspace_id.clone(),
+                            attention,
                         },
                     });
                     endpoint_rows.extend(children);
                 }
             }
         }
-        if !filtering || endpoint_query_matches || !endpoint_rows.is_empty() {
+        if !filtering
+            || (attention.is_none() && endpoint_query_matches)
+            || !endpoint_rows.is_empty()
+        {
             if federated {
                 rows.push(ClientNavigatorRow {
                     depth: 0,
@@ -448,13 +495,13 @@ pub(super) fn navigator_rows(
                     current: false,
                     target: ClientNavigatorTarget::Machine {
                         endpoint_id: endpoint.endpoint_id.clone(),
+                        attention,
                     },
                 });
             }
             rows.extend(endpoint_rows);
         }
     }
-    rows
 }
 
 pub(super) fn navigator_selected_index(

@@ -2628,7 +2628,7 @@ fn navigator_keeps_saved_machine_visible_before_metadata_arrives() {
     assert!(rows.iter().any(|row| {
         matches!(
             &row.target,
-            ClientNavigatorTarget::Machine { endpoint_id: target } if target == &endpoint_id
+            ClientNavigatorTarget::Machine { endpoint_id: target, .. } if target == &endpoint_id
         ) && row.label == "Build"
             && row.stale
     }));
@@ -2659,7 +2659,7 @@ fn navigator_machine_selection_opens_its_remembered_view() {
             .find(|row| {
                 matches!(
                     &row.target,
-                    ClientNavigatorTarget::Machine { endpoint_id: target } if target == &endpoint_id
+                    ClientNavigatorTarget::Machine { endpoint_id: target, .. } if target == &endpoint_id
                 )
             })
             .map(|row| row.target)
@@ -2832,7 +2832,7 @@ fn cached_offline_navigator_and_mobile_targets_are_dimmed_and_disabled() {
             .find(|row| {
                 matches!(
                     &row.target,
-                    ClientNavigatorTarget::Machine { endpoint_id: target } if target == &endpoint_id
+                    ClientNavigatorTarget::Machine { endpoint_id: target, .. } if target == &endpoint_id
                 )
             })
             .expect("cached remote machine row");
@@ -3029,6 +3029,7 @@ fn navigator_foreign_workspace_heading_keeps_the_workspace_target() {
                     ClientNavigatorTarget::Workspace {
                         endpoint_id: target_endpoint,
                         workspace_id,
+                        ..
                     } if target_endpoint == &endpoint_id && workspace_id == "ws_1"
                 )
             })

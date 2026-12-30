@@ -295,12 +295,13 @@ impl ClientShellState {
             return;
         };
         let activated = match target {
-            ClientNavigatorTarget::Machine { endpoint_id } => {
+            ClientNavigatorTarget::Machine { endpoint_id, .. } => {
                 self.activate_endpoint(endpoint_id, outcome)
             }
             ClientNavigatorTarget::Workspace {
                 endpoint_id,
                 workspace_id,
+                ..
             } => self.focus_or_activate(
                 endpoint_id,
                 ClientEndpointFocusTarget::Workspace(workspace_id),
@@ -764,6 +765,9 @@ impl ClientShellState {
                 KeyCode::Char('w') if modifiers.is_empty() => Some(ClientNavigatorFilter::Working),
                 KeyCode::Char('i') if modifiers.is_empty() => Some(ClientNavigatorFilter::Idle),
                 KeyCode::Char('d') if modifiers.is_empty() => Some(ClientNavigatorFilter::Done),
+                KeyCode::Char('n') if modifiers.is_empty() => {
+                    Some(ClientNavigatorFilter::NeedsAttention)
+                }
                 _ => None,
             } {
                 if let Some(ClientShellOverlay::Navigator(navigator)) = self.overlay.as_mut() {
