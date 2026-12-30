@@ -49,6 +49,21 @@ herdr api schema --output herdr-api.schema.json
 with the installed binary. Use `--json` for the full JSON Schema document, or
 `--output PATH` to write that document to a file.
 
+Inspect a startup configuration setting and the file layer that supplies it:
+
+```bash
+herdr config explain ui.toast.delivery
+```
+
+The command follows the local startup config order: the entry file, each
+listed config file, then the legacy override. It honors the config path
+environment override and runs without a server. It reports the merged, typed
+value and source files, or the built-in default. Optional settings without a
+value appear as JSON null. If the files cannot be loaded, the command warns and
+shows the built-in value Herdr uses at startup. Herdr may further validate
+values when applying them, such as resolving keybinding conflicts. Live reload
+and saved client preferences can also affect a running session.
+
 ## Saved SSH machines
 
 ```bash

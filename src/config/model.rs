@@ -28,7 +28,7 @@ impl UpdateChannelConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
 #[serde(default)]
 pub struct UpdateConfig {
     pub channel: UpdateChannelConfig,
@@ -151,6 +151,30 @@ impl RightClickPassthroughModifierConfig {
     }
 }
 
+impl Serialize for RightClickPassthroughModifierConfig {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let Some(modifiers) = self.0 else {
+            return serializer.serialize_str("");
+        };
+        let mut parts = Vec::new();
+        for (modifier, label) in [
+            (KeyModifiers::CONTROL, "ctrl"),
+            (KeyModifiers::ALT, "alt"),
+            (KeyModifiers::SUPER, "super"),
+            (KeyModifiers::META, "meta"),
+            (KeyModifiers::HYPER, "hyper"),
+        ] {
+            if modifiers.contains(modifier) {
+                parts.push(label);
+            }
+        }
+        serializer.serialize_str(&parts.join("+"))
+    }
+}
+
 impl<'de> Deserialize<'de> for RightClickPassthroughModifierConfig {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -195,7 +219,7 @@ fn parse_right_click_passthrough_modifier(value: &str) -> Option<Option<KeyModif
     (!modifiers.is_empty()).then_some(Some(modifiers))
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ToastConfig {
     pub delivery: ToastDelivery,
     pub delay_seconds: u64,
@@ -225,6 +249,20 @@ pub enum NewTerminalCwdConfig {
     Path(String),
 }
 
+impl Serialize for NewTerminalCwdConfig {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        match self {
+            Self::Follow => serializer.serialize_str("follow"),
+            Self::Home => serializer.serialize_str("home"),
+            Self::Current => serializer.serialize_str("current"),
+            Self::Path(path) => serializer.serialize_str(path),
+        }
+    }
+}
+
 impl<'de> Deserialize<'de> for NewTerminalCwdConfig {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -249,7 +287,7 @@ pub enum ShellModeConfig {
     NonLogin,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct TerminalConfig {
     /// Executable used for new interactive panes. Empty means SHELL, then /bin/sh.
@@ -262,7 +300,7 @@ pub struct TerminalConfig {
     pub kitty_graphics: Option<bool>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct SessionConfig {
     /// Resume supported AI-agent panes into their native conversation sessions
@@ -308,7 +346,7 @@ pub fn validated_sidebar_bounds(min: u16, max: u16) -> Option<(u16, u16)> {
     }
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Config {
     pub onboarding: Option<bool>,
@@ -871,7 +909,7 @@ pub struct IndexedKeysConfig {
     pub agents: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct WorktreesConfig {
     /// Root directory under which Herdr creates <repo>/<branch-slug> checkouts.
@@ -886,7 +924,8 @@ pub enum TabBarPositionConfig {
     Bottom,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PaneBordersConfig {
     #[default]
     Auto,
@@ -940,7 +979,7 @@ impl<'de> Deserialize<'de> for PaneBordersConfig {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct UiConfig {
     pub sidebar_width: u16,
@@ -1001,6 +1040,7 @@ pub struct UiConfig {
     pub agent_panel_sort: AgentPanelSortConfig,
     /// Retired setting that Herdr wrote before the workspace filter was removed.
     #[serde(rename = "agent_panel_scope")]
+    #[serde(skip_serializing)]
     _legacy_agent_panel_scope: Option<LegacyAgentPanelScopeConfig>,
     /// Agent status indicator style. Saved values are "dots" or "symbols". Default: "dots".
     pub status_indicators: StatusIndicatorStyle,
@@ -1016,7 +1056,7 @@ pub struct UiConfig {
 }
 
 /// Cursor shape (DECSCUSR) used for the forced IME anchor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImeCursorShape {
     Block,
@@ -1042,7 +1082,7 @@ impl ImeCursorShape {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ServerConfig {
     /// Windows: allow ordinary same-account clients to control an elevated server. Default: false.
@@ -1054,7 +1094,7 @@ pub struct ServerConfig {
     pub headless_rows: u16,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct AdvancedConfig {
     /// Maximum scrollback buffer size in bytes retained per pane terminal. Default: 10000000.
@@ -1062,7 +1102,7 @@ pub struct AdvancedConfig {
     pub scrollback_limit_bytes: usize,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct RemoteConfig {
     /// Add keepalive fallbacks and private connection reuse for `herdr --remote`.
@@ -1078,7 +1118,7 @@ impl Default for RemoteConfig {
     }
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ExperimentalConfig {
     /// Allow launching herdr inside an existing herdr pane. Default: false.

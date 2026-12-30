@@ -56,7 +56,7 @@ pub(crate) fn canonical_theme_name(name: &str) -> Option<&'static str> {
 /// accent = "#f5c2e7"
 /// red = "#ff6188"
 /// ```
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, serde::Serialize)]
 #[serde(default)]
 pub struct ThemeConfig {
     /// Built-in theme name. Default: "catppuccin".
@@ -97,7 +97,7 @@ impl ThemeConfig {
 }
 
 /// Per-token color overrides. All fields optional — only set what you want to change.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, serde::Serialize)]
 #[serde(default)]
 pub struct CustomThemeColors {
     pub accent: Option<String>,
@@ -126,7 +126,7 @@ pub struct CustomThemeColors {
 }
 
 /// Per-token color overrides for one auto-switch appearance.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, serde::Serialize)]
 #[serde(default)]
 pub struct ModeThemeColors {
     pub accent: Option<String>,

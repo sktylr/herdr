@@ -479,6 +479,76 @@ fn worktree_open_existing_checkout_by_path_and_branch() {
 }
 
 #[test]
+fn config_explain_reports_layer_and_startup_default_without_server() {
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let config_dir = config_home.join(app_dir_name());
+    fs::create_dir_all(&config_dir).unwrap();
+    let entry = config_dir.join("config.toml");
+    let layer = config_dir.join("work.toml");
+    fs::write(
+        &entry,
+        "config_file = [\"work.toml\"]\n[ui.toast]\ndelivery = \"herdr\"\n",
+    )
+    .unwrap();
+    fs::write(
+        &layer,
+        "[ui.toast]\ndelivery = \"off\"\n[ui.sound.agents]\npi = \"off\"\nopen_code = \"on\"\n",
+    )
+    .unwrap();
+    let explained = run_named_cli(
+        &config_home,
+        &runtime_dir,
+        &["config", "explain", "ui.toast.delivery"],
+    );
+    assert!(
+        explained.status.success(),
+        "{}",
+        String::from_utf8_lossy(&explained.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&explained.stdout),
+        format!("ui.toast.delivery = \"off\"\nsource: {}\n", layer.display())
+    );
+
+    let explained = run_named_cli(
+        &config_home,
+        &runtime_dir,
+        &["config", "explain", "server.headless_cols"],
+    );
+    assert!(
+        explained.status.success(),
+        "{}",
+        String::from_utf8_lossy(&explained.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&explained.stdout),
+        "server.headless_cols = 120\nsource: built-in default\n"
+    );
+
+    let layer_source = layer.display().to_string();
+    for (provider, expected, source) in [
+        ("pi", "off", layer_source.as_str()),
+        ("open_code", "on", layer_source.as_str()),
+        ("github_copilot", "default", "built-in default"),
+    ] {
+        let key = format!("ui.sound.agents.{provider}");
+        let explained = run_named_cli(&config_home, &runtime_dir, &["config", "explain", &key]);
+        assert!(
+            explained.status.success(),
+            "{}",
+            String::from_utf8_lossy(&explained.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&explained.stdout),
+            format!("{key} = \"{expected}\"\nsource: {source}\n")
+        );
+    }
+    cleanup_test_base(&base);
+}
+
+#[test]
 fn config_check_reports_invalid_config_without_server() {
     let base = unique_test_dir();
     let config_home = base.join("config");
