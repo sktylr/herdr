@@ -321,16 +321,25 @@ pub(super) enum ClientNavigatorFilter {
     Working,
     Idle,
     Done,
+    NeedsAttention,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ClientNavigatorAttention {
+    Blocked,
+    Unread,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ClientNavigatorTarget {
     Machine {
         endpoint_id: ClientEndpointId,
+        attention: Option<ClientNavigatorAttention>,
     },
     Workspace {
         endpoint_id: ClientEndpointId,
         workspace_id: String,
+        attention: Option<ClientNavigatorAttention>,
     },
     Pane {
         endpoint_id: ClientEndpointId,
