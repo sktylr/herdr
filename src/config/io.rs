@@ -129,17 +129,38 @@ pub(super) fn read_optional_config(path: &Path) -> std::io::Result<Option<String
 
 const CONFIG_FILE_KEY: &str = "config_file";
 const CONFIG_OVERRIDE_KEY: &str = "config_override";
+// Simple renames within a section, in (canonical, legacy) order.
+const CONFIG_ALIASES: &[(&str, &str)] = &[
+    (
+        "advanced.scrollback_limit_bytes",
+        "advanced.scrollback_lines",
+    ),
+    ("keys.zoom", "keys.fullscreen"),
+];
+
+fn ordinary_config_alias(key: &str) -> Option<(&'static str, &'static str)> {
+    CONFIG_ALIASES
+        .iter()
+        .copied()
+        .find(|&(canonical_key, alias_key)| key == canonical_key || key == alias_key)
+}
 
 fn canonicalize_config_aliases(config: &mut toml::Table) {
-    for (section, canonical, alias) in [
-        ("advanced", "scrollback_limit_bytes", "scrollback_lines"),
-        ("keys", "zoom", "fullscreen"),
-    ] {
+    for (canonical_key, alias_key) in CONFIG_ALIASES {
+        let Some((section, canonical)) = canonical_key.split_once('.') else {
+            continue;
+        };
+        let Some((alias_section, alias)) = alias_key.split_once('.') else {
+            continue;
+        };
+        if section != alias_section {
+            continue;
+        }
         if let Some(table) = config.get_mut(section).and_then(toml::Value::as_table_mut) {
             // Keep both spellings when a single file defines both, so serde can report it.
             if !table.contains_key(canonical) {
                 if let Some(value) = table.remove(alias) {
-                    table.insert(canonical.to_string(), value);
+                    table.insert(canonical.to_owned(), value);
                 }
             }
         }
@@ -264,19 +285,19 @@ pub(crate) fn explain_config_key(path: &Path, key: &str) -> Result<ConfigExplana
     if key.split('.').any(str::is_empty) {
         return Err("config key must be a non-empty dotted key".into());
     }
-    let (canonical_key, alternate) = match key {
-        "advanced.scrollback_limit_bytes" | "advanced.scrollback_lines" => (
-            "advanced.scrollback_limit_bytes",
-            Some("advanced.scrollback_lines"),
-        ),
-        "keys.zoom" | "keys.fullscreen" => ("keys.zoom", Some("keys.fullscreen")),
-        "keys.prefix" => ("keys.prefix", Some("keys.extra_prefixes")),
-        "ui.toast.delivery" | "ui.toast.enabled" => ("ui.toast.delivery", Some("ui.toast.enabled")),
-        "terminal.kitty_graphics" | "experimental.kitty_graphics" => (
-            "terminal.kitty_graphics",
-            Some("experimental.kitty_graphics"),
-        ),
-        _ => (key, None),
+    let (canonical_key, alternate) = match ordinary_config_alias(key) {
+        Some((canonical, alias)) => (canonical, Some(alias)),
+        None => match key {
+            "keys.prefix" => ("keys.prefix", Some("keys.extra_prefixes")),
+            "ui.toast.delivery" | "ui.toast.enabled" => {
+                ("ui.toast.delivery", Some("ui.toast.enabled"))
+            }
+            "terminal.kitty_graphics" | "experimental.kitty_graphics" => (
+                "terminal.kitty_graphics",
+                Some("experimental.kitty_graphics"),
+            ),
+            _ => (key, None),
+        },
     };
     let mut sources = [None, None];
     let candidates = [Some(canonical_key), alternate];
@@ -311,10 +332,7 @@ pub(crate) fn explain_config_key(path: &Path, key: &str) -> Result<ConfigExplana
     let value = match canonical_key {
         "onboarding" => Value::Bool(config.should_show_onboarding()),
         "terminal.kitty_graphics" => Value::Bool(config.kitty_graphics_enabled()),
-        "ui.mouse_scroll_lines" => Value::from(config.ui.mouse_scroll_lines.map_or(
-            super::DEFAULT_MOUSE_SCROLL_LINES,
-            std::num::NonZeroUsize::get,
-        )),
+        "ui.mouse_scroll_lines" => Value::from(config.ui.mouse_scroll_lines()),
         "keys.command" => {
             serde_json::to_value(&config.keys.command).map_err(|error| error.to_string())?
         }
@@ -1227,12 +1245,29 @@ delivery = "off"
             "config_file = [\"first.toml\", \"second.toml\"]\n[ui.toast]\ndelivery = \"herdr\"\n",
         )
         .unwrap();
-        std::fs::write(&first, "[ui.toast]\ndelivery = \"terminal\"\n").unwrap();
-        std::fs::write(&second, "[ui.toast]\ndelivery = \"system\"\n").unwrap();
+        std::fs::write(
+            &first,
+            "[ui.toast]\ndelivery = \"terminal\"\n[advanced]\nscrollback_limit_bytes = 111\n",
+        )
+        .unwrap();
+        std::fs::write(
+            &second,
+            "[ui.toast]\ndelivery = \"system\"\n[advanced]\nscrollback_lines = 222\n",
+        )
+        .unwrap();
 
         let explanation = explain_config_key(&entry, "ui.toast.delivery").unwrap();
         assert_eq!(explanation.value, "system");
         assert_eq!(explanation.sources, [second.clone()]);
+
+        for key in [
+            "advanced.scrollback_limit_bytes",
+            "advanced.scrollback_lines",
+        ] {
+            let explanation = explain_config_key(&entry, key).unwrap();
+            assert_eq!(explanation.value, 222);
+            assert_eq!(explanation.sources, [second.clone()]);
+        }
 
         std::fs::write(
             &entry,
