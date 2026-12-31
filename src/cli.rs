@@ -292,6 +292,7 @@ fn run_config_command(args: &[String]) -> std::io::Result<i32> {
 
     match subcommand {
         "check" => config_check(&args[1..]),
+        "explain" => config_explain(&args[1..]),
         "reset-keys" => config_reset_keys(&args[1..]),
         "help" | "--help" | "-h" => {
             print_config_help();
@@ -300,6 +301,33 @@ fn run_config_command(args: &[String]) -> std::io::Result<i32> {
         _ => {
             print_config_help();
             Ok(2)
+        }
+    }
+}
+
+fn config_explain(args: &[String]) -> std::io::Result<i32> {
+    let [key] = args else {
+        eprintln!("usage: herdr config explain <dotted-key>");
+        return Ok(2);
+    };
+    match crate::config::explain_config_key(&crate::config::config_path(), key) {
+        Ok(explanation) => {
+            if explanation.invalid_config {
+                eprintln!("Config could not be loaded. Herdr starts with built-in defaults. Run herdr config check for details.");
+            }
+            println!("{key} = {}", explanation.value);
+            if explanation.sources.is_empty() {
+                println!("source: built-in default");
+            } else {
+                for path in explanation.sources {
+                    println!("source: {}", path.display());
+                }
+            }
+            Ok(0)
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            Ok(1)
         }
     }
 }
@@ -979,6 +1007,7 @@ fn print_session_error(code: &str, message: &str) {
 fn print_config_help() {
     eprintln!("herdr config commands:");
     eprintln!("  herdr config check  validate config.toml and print diagnostics");
+    eprintln!("  herdr config explain <dotted-key>  show a startup setting and its source");
     eprintln!("  herdr config reset-keys  back up config.toml and remove custom keybindings");
 }
 

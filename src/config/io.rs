@@ -129,17 +129,38 @@ pub(super) fn read_optional_config(path: &Path) -> std::io::Result<Option<String
 
 const CONFIG_FILE_KEY: &str = "config_file";
 const CONFIG_OVERRIDE_KEY: &str = "config_override";
+// Simple renames within a section, in (canonical, legacy) order.
+const CONFIG_ALIASES: &[(&str, &str)] = &[
+    (
+        "advanced.scrollback_limit_bytes",
+        "advanced.scrollback_lines",
+    ),
+    ("keys.zoom", "keys.fullscreen"),
+];
+
+fn ordinary_config_alias(key: &str) -> Option<(&'static str, &'static str)> {
+    CONFIG_ALIASES
+        .iter()
+        .copied()
+        .find(|&(canonical_key, alias_key)| key == canonical_key || key == alias_key)
+}
 
 fn canonicalize_config_aliases(config: &mut toml::Table) {
-    for (section, canonical, alias) in [
-        ("advanced", "scrollback_limit_bytes", "scrollback_lines"),
-        ("keys", "zoom", "fullscreen"),
-    ] {
+    for (canonical_key, alias_key) in CONFIG_ALIASES {
+        let Some((section, canonical)) = canonical_key.split_once('.') else {
+            continue;
+        };
+        let Some((alias_section, alias)) = alias_key.split_once('.') else {
+            continue;
+        };
+        if section != alias_section {
+            continue;
+        }
         if let Some(table) = config.get_mut(section).and_then(toml::Value::as_table_mut) {
             // Keep both spellings when a single file defines both, so serde can report it.
             if !table.contains_key(canonical) {
                 if let Some(value) = table.remove(alias) {
-                    table.insert(canonical.to_string(), value);
+                    table.insert(canonical.to_owned(), value);
                 }
             }
         }
@@ -189,6 +210,13 @@ fn read_config_layer(path: &Path, layer: &str) -> Result<toml::Table, String> {
 }
 
 fn read_effective_config(path: &Path) -> Result<Option<String>, String> {
+    read_config_observing_layers(path, |_, _| {})
+}
+
+fn read_config_observing_layers(
+    path: &Path,
+    mut observe: impl FnMut(&Path, &toml::Table),
+) -> Result<Option<String>, String> {
     let Some(content) =
         read_optional_config(path).map_err(|err| format!("config read error: {err}"))?
     else {
@@ -201,9 +229,11 @@ fn read_effective_config(path: &Path) -> Result<Option<String>, String> {
     let files = entry.remove(CONFIG_FILE_KEY);
     let legacy_override = entry.remove(CONFIG_OVERRIDE_KEY);
     if files.is_none() && legacy_override.is_none() {
+        observe(path, &entry);
         return Ok(Some(content));
     }
     canonicalize_config_aliases(&mut entry);
+    observe(path, &entry);
     if let Some(files) = files {
         let toml::Value::Array(files) = files else {
             return Err(format!(
@@ -213,16 +243,145 @@ fn read_effective_config(path: &Path) -> Result<Option<String>, String> {
         };
         for value in files {
             let layer_path = config_layer_path(path, CONFIG_FILE_KEY, &value)?;
-            merge_config_tables(&mut entry, read_config_layer(&layer_path, "included")?);
+            let layer = read_config_layer(&layer_path, "included")?;
+            observe(&layer_path, &layer);
+            merge_config_tables(&mut entry, layer);
         }
     }
     if let Some(value) = legacy_override {
         let layer_path = config_layer_path(path, CONFIG_OVERRIDE_KEY, &value)?;
-        merge_config_tables(&mut entry, read_config_layer(&layer_path, "override")?);
+        let layer = read_config_layer(&layer_path, "override")?;
+        observe(&layer_path, &layer);
+        merge_config_tables(&mut entry, layer);
     }
     toml::to_string(&entry)
         .map(Some)
         .map_err(|err| format!("config parse error: could not merge config: {err}"))
+}
+
+fn config_table_value<'a>(table: &'a toml::Table, key: &str) -> Option<&'a toml::Value> {
+    let mut parts = key.split('.');
+    let mut value = table.get(parts.next()?)?;
+    for part in parts {
+        value = value.get(part)?;
+    }
+    Some(value)
+}
+
+fn config_json_value<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    key.split('.')
+        .try_fold(value, |value, part| value.get(part))
+}
+
+pub(crate) struct ConfigExplanation {
+    pub(crate) value: serde_json::Value,
+    pub(crate) sources: Vec<PathBuf>,
+    pub(crate) invalid_config: bool,
+}
+
+pub(crate) fn explain_config_key(path: &Path, key: &str) -> Result<ConfigExplanation, String> {
+    use serde_json::Value;
+
+    if key.split('.').any(str::is_empty) {
+        return Err("config key must be a non-empty dotted key".into());
+    }
+    let (canonical_key, alternate) = match ordinary_config_alias(key) {
+        Some((canonical, alias)) => (canonical, Some(alias)),
+        None => match key {
+            "keys.prefix" => ("keys.prefix", Some("keys.extra_prefixes")),
+            "ui.toast.delivery" | "ui.toast.enabled" => {
+                ("ui.toast.delivery", Some("ui.toast.enabled"))
+            }
+            "terminal.kitty_graphics" | "experimental.kitty_graphics" => (
+                "terminal.kitty_graphics",
+                Some("experimental.kitty_graphics"),
+            ),
+            _ => (key, None),
+        },
+    };
+    let mut sources = [None, None];
+    let candidates = [Some(canonical_key), alternate];
+    let content = read_config_observing_layers(path, |file, layer| {
+        for (candidate, source) in candidates.into_iter().zip(&mut sources) {
+            if candidate.is_some_and(|candidate| config_table_value(layer, candidate).is_some()) {
+                *source = Some(file.to_path_buf());
+            }
+        }
+    });
+    let config_and_table = content.and_then(|content| {
+        let Some(content) = content else {
+            return Ok((Config::default(), toml::Table::new()));
+        };
+        let config = toml::from_str::<Config>(&content).map_err(|error| error.to_string())?;
+        let table = content
+            .parse::<toml::Table>()
+            .map_err(|error| error.to_string())?;
+        Ok((config, table))
+    });
+    let invalid_config = config_and_table.is_err();
+    let (config, configured) = config_and_table.unwrap_or_default();
+    for (candidate, source) in candidates.into_iter().zip(&mut sources) {
+        if candidate
+            .and_then(|candidate| config_table_value(&configured, candidate))
+            .is_none()
+        {
+            *source = None;
+        }
+    }
+    let typed = serde_json::to_value(&config).map_err(|error| error.to_string())?;
+    let value = match canonical_key {
+        "onboarding" => Value::Bool(config.should_show_onboarding()),
+        "terminal.kitty_graphics" => Value::Bool(config.kitty_graphics_enabled()),
+        "ui.mouse_scroll_lines" => Value::from(config.ui.mouse_scroll_lines()),
+        "keys.command" => {
+            serde_json::to_value(&config.keys.command).map_err(|error| error.to_string())?
+        }
+        "keys.extra_prefixes" => config_table_value(&configured, canonical_key)
+            .map(serde_json::to_value)
+            .transpose()
+            .map_err(|error| error.to_string())?
+            .unwrap_or_else(|| Value::Array(Vec::new())),
+        _ => match config_json_value(&typed, canonical_key) {
+            Some(value) => value.clone(),
+            None => {
+                let Some(color_key) = canonical_key.strip_prefix("theme.custom.") else {
+                    return Err(format!("unknown config key: {key}"));
+                };
+                let colors = super::theme::CustomThemeColors {
+                    light: Some(super::theme::ModeThemeColors::default()),
+                    dark: Some(super::theme::ModeThemeColors::default()),
+                    ..Default::default()
+                };
+                let colors = serde_json::to_value(colors).map_err(|error| error.to_string())?;
+                config_json_value(&colors, color_key)
+                    .filter(|value| value.is_null())
+                    .cloned()
+                    .ok_or_else(|| format!("unknown config key: {key}"))?
+            }
+        },
+    };
+    if value.is_object()
+        || matches!(
+            canonical_key,
+            "theme.custom" | "theme.custom.light" | "theme.custom.dark"
+        )
+    {
+        return Err(format!(
+            "config explain expects a setting, not a table: {key}"
+        ));
+    }
+
+    let [primary_source, alternate_source] = sources;
+    let sources = if canonical_key == "keys.prefix" && primary_source != alternate_source {
+        primary_source.into_iter().chain(alternate_source).collect()
+    } else {
+        primary_source.or(alternate_source).into_iter().collect()
+    };
+    Ok(ConfigExplanation {
+        value,
+        sources,
+        invalid_config,
+    })
 }
 
 impl Config {
@@ -1072,6 +1231,93 @@ delivery = "off"
                 .parse::<toml::Table>()
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn config_explain_follows_layer_order_and_aliases() {
+        let dir = std::env::temp_dir().join(format!("herdr-config-explain-{}", std::process::id()));
+        let entry = dir.join("config.toml");
+        let first = dir.join("first.toml");
+        let second = dir.join("second.toml");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            &entry,
+            "config_file = [\"first.toml\", \"second.toml\"]\n[ui.toast]\ndelivery = \"herdr\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            &first,
+            "[ui.toast]\ndelivery = \"terminal\"\n[advanced]\nscrollback_limit_bytes = 111\n",
+        )
+        .unwrap();
+        std::fs::write(
+            &second,
+            "[ui.toast]\ndelivery = \"system\"\n[advanced]\nscrollback_lines = 222\n",
+        )
+        .unwrap();
+
+        let explanation = explain_config_key(&entry, "ui.toast.delivery").unwrap();
+        assert_eq!(explanation.value, "system");
+        assert_eq!(explanation.sources, [second.clone()]);
+
+        for key in [
+            "advanced.scrollback_limit_bytes",
+            "advanced.scrollback_lines",
+        ] {
+            let explanation = explain_config_key(&entry, key).unwrap();
+            assert_eq!(explanation.value, 222);
+            assert_eq!(explanation.sources, [second.clone()]);
+        }
+
+        std::fs::write(
+            &entry,
+            "[keys]\nfullscreen = \"prefix+z\"\n[terminal]\nnew_cwd = \"~/Projects\"\n",
+        )
+        .unwrap();
+        let explanation = explain_config_key(&entry, "keys.zoom").unwrap();
+        assert_eq!(explanation.value, "prefix+z");
+        assert_eq!(explanation.sources, [entry.clone()]);
+        assert_eq!(
+            explain_config_key(&entry, "ui.pane_gaps").unwrap().value,
+            true
+        );
+        assert_eq!(
+            explain_config_key(&entry, "terminal.new_cwd")
+                .unwrap()
+                .value,
+            "~/Projects"
+        );
+        assert!(explain_config_key(&entry, "ui..typo").is_err());
+        assert!(explain_config_key(&entry, "ui.not_a_setting").is_err());
+        assert!(explain_config_key(&entry, "ui.toast").is_err());
+        assert!(explain_config_key(&dir.join("missing.toml"), "server.headless_cols").is_ok());
+
+        std::fs::write(
+            &entry,
+            "[ui.toast]\nenabled = true\n[experimental]\nkitty_graphics = false\n",
+        )
+        .unwrap();
+        let explanation = explain_config_key(&entry, "ui.toast.delivery").unwrap();
+        assert_eq!(explanation.value, "herdr");
+        assert_eq!(explanation.sources, [entry.clone()]);
+        let explanation = explain_config_key(&entry, "terminal.kitty_graphics").unwrap();
+        assert_eq!(explanation.value, false);
+        assert_eq!(explanation.sources, [entry.clone()]);
+
+        std::fs::write(&entry, "config_file = [\"first.toml\", \"second.toml\"]\n[experimental]\nkitty_graphics = false\n").unwrap();
+        std::fs::write(&first, "experimental = []\n").unwrap();
+        std::fs::write(&second, "[experimental]\nallow_nested = true\n").unwrap();
+        let explanation = explain_config_key(&entry, "terminal.kitty_graphics").unwrap();
+        assert_eq!(explanation.value, true);
+        assert!(explanation.sources.is_empty());
+        assert!(!explanation.invalid_config);
+
+        std::fs::write(&second, "[experimental]\nallow_nested = \"invalid\"\n").unwrap();
+        let explanation = explain_config_key(&entry, "terminal.kitty_graphics").unwrap();
+        assert_eq!(explanation.value, true);
+        assert!(explanation.sources.is_empty());
+        assert!(explanation.invalid_config);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
