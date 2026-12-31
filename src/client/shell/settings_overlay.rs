@@ -36,6 +36,7 @@ fn draw_choice(
 pub(super) fn render_settings_overlay(
     buffer: &mut Buffer,
     settings: &ClientSettingsOverlay,
+    config_sources: &crate::config::SettingsConfigSources,
     integration_updates_available: bool,
     palette: &Palette,
 ) -> Option<OverlayRender> {
@@ -129,6 +130,27 @@ pub(super) fn render_settings_overlay(
     let mut choice_hits = Vec::new();
     match settings.section {
         ClientSettingsSection::Theme => {
+            let source = match (
+                config_sources.theme_auto_switch.as_deref(),
+                config_sources.theme_name.as_deref(),
+            ) {
+                (Some(auto), Some(name)) if auto != name => {
+                    Some(format!("auto switch from {auto} · name from {name}"))
+                }
+                (Some(auto), _) => Some(format!("auto switch from {auto}")),
+                (None, Some(name)) => Some(format!("name from {name}")),
+                (None, None) => None,
+            };
+            if let Some(source) = source {
+                put_text(
+                    buffer,
+                    inner.x,
+                    inner.y + 3,
+                    inner.width,
+                    &source,
+                    Style::default().fg(palette.overlay1).bg(palette.panel_bg),
+                );
+            }
             let visible = usize::from(content.height);
             let scroll = settings.selected.saturating_sub(visible.saturating_sub(1));
             for (visible_index, (index, name)) in crate::config::THEME_NAMES
@@ -164,6 +186,7 @@ pub(super) fn render_settings_overlay(
                 content,
                 "agent status indicators",
                 "choose color dots or distinct symbols for each state",
+                config_sources.status_indicators.as_deref(),
                 &["color dots  ● ● ● ○ ·", "distinct symbols  × ◐ ✓ ○ ·"],
                 settings.selected,
                 palette,
@@ -176,6 +199,7 @@ pub(super) fn render_settings_overlay(
                 content,
                 "sound alerts",
                 "play sounds when agents change state in background",
+                config_sources.sound_enabled.as_deref(),
                 &["on", "off"],
                 settings.selected,
                 palette,
@@ -188,6 +212,7 @@ pub(super) fn render_settings_overlay(
                 content,
                 "notification popups",
                 "choose where background popup notifications should appear",
+                config_sources.toast_delivery.as_deref(),
                 &["off", "inside herdr", "via terminal", "via system"],
                 settings.selected,
                 palette,
@@ -259,6 +284,7 @@ fn render_choice_section(
     area: Rect,
     title: &str,
     description: &str,
+    source: Option<&str>,
     choices: &[&str],
     selected: usize,
     palette: &Palette,
@@ -275,6 +301,16 @@ fn render_choice_section(
             .bg(palette.panel_bg)
             .add_modifier(Modifier::BOLD),
     );
+    if let Some(source) = source {
+        put_text(
+            buffer,
+            area.x,
+            area.y + 2,
+            area.width,
+            &format!("from {source}"),
+            Style::default().fg(palette.overlay1).bg(palette.panel_bg),
+        );
+    }
     put_text(
         buffer,
         area.x,

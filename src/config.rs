@@ -10,7 +10,7 @@ mod theme;
 mod window_title;
 mod write;
 
-pub(crate) use self::io::explain_config_key;
+pub(crate) use self::io::{explain_config_key, SettingsConfigSources};
 
 pub use self::{
     io::{

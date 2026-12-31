@@ -209,10 +209,6 @@ fn read_config_layer(path: &Path, layer: &str) -> Result<toml::Table, String> {
     Ok(table)
 }
 
-fn read_effective_config(path: &Path) -> Result<Option<String>, String> {
-    read_config_observing_layers(path, |_, _| {})
-}
-
 fn read_config_observing_layers(
     path: &Path,
     mut observe: impl FnMut(&Path, &toml::Table),
@@ -279,6 +275,81 @@ pub(crate) struct ConfigExplanation {
     pub(crate) invalid_config: bool,
 }
 
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SettingsConfigSources {
+    pub(crate) theme_name: Option<String>,
+    pub(crate) theme_auto_switch: Option<String>,
+    pub(crate) status_indicators: Option<String>,
+    pub(crate) sound_enabled: Option<String>,
+    pub(crate) toast_delivery: Option<String>,
+}
+
+const SETTINGS_SOURCE_KEYS: [&str; 6] = [
+    "theme.name",
+    "theme.auto_switch",
+    "ui.status_indicators",
+    "ui.sound.enabled",
+    "ui.toast.delivery",
+    "ui.toast.enabled",
+];
+
+fn read_config_with_sources<const N: usize>(
+    path: &Path,
+    keys: [Option<&str>; N],
+    sources: &mut [Option<PathBuf>; N],
+) -> Result<Option<String>, String> {
+    read_config_observing_layers(path, |file, layer| {
+        for (key, source) in keys.into_iter().zip(&mut *sources) {
+            if key.is_some_and(|key| config_table_value(layer, key).is_some()) {
+                *source = Some(file.to_path_buf());
+            }
+        }
+    })
+}
+
+fn observe_settings_config(path: &Path) -> Result<(Option<String>, [Option<PathBuf>; 6]), String> {
+    let mut sources = Default::default();
+    let content = read_config_with_sources(path, SETTINGS_SOURCE_KEYS.map(Some), &mut sources)?;
+    Ok((content, sources))
+}
+
+fn settings_sources_from_observation(
+    path: &Path,
+    content: &str,
+    paths: [Option<PathBuf>; 6],
+    invalid_sections: &[String],
+    auto_switch: bool,
+) -> SettingsConfigSources {
+    if !paths.iter().flatten().any(|source| source != path) {
+        return SettingsConfigSources::default();
+    }
+    let Ok(table) = content.parse::<toml::Table>() else {
+        return SettingsConfigSources::default();
+    };
+    let [theme_name, theme_auto_switch, status_indicators, sound_enabled, delivery, legacy_enabled] =
+        std::array::from_fn(|index| {
+            let key = SETTINGS_SOURCE_KEYS[index];
+            let (section, _) = key.split_once('.')?;
+            let source = paths[index].as_deref().filter(|source| *source != path)?;
+            if invalid_sections.iter().any(|invalid| invalid == section) {
+                return None;
+            }
+            config_table_value(&table, key)?;
+            Some(source.file_name()?.to_string_lossy().into_owned())
+        });
+    SettingsConfigSources {
+        theme_name,
+        theme_auto_switch: if auto_switch { theme_auto_switch } else { None },
+        status_indicators,
+        sound_enabled,
+        toast_delivery: if config_table_value(&table, "ui.toast.delivery").is_some() {
+            delivery
+        } else {
+            legacy_enabled
+        },
+    }
+}
+
 pub(crate) fn explain_config_key(path: &Path, key: &str) -> Result<ConfigExplanation, String> {
     use serde_json::Value;
 
@@ -301,13 +372,7 @@ pub(crate) fn explain_config_key(path: &Path, key: &str) -> Result<ConfigExplana
     };
     let mut sources = [None, None];
     let candidates = [Some(canonical_key), alternate];
-    let content = read_config_observing_layers(path, |file, layer| {
-        for (candidate, source) in candidates.into_iter().zip(&mut sources) {
-            if candidate.is_some_and(|candidate| config_table_value(layer, candidate).is_some()) {
-                *source = Some(file.to_path_buf());
-            }
-        }
-    });
+    let content = read_config_with_sources(path, candidates, &mut sources);
     let config_and_table = content.and_then(|content| {
         let Some(content) = content else {
             return Ok((Config::default(), toml::Table::new()));
@@ -387,13 +452,14 @@ pub(crate) fn explain_config_key(path: &Path, key: &str) -> Result<ConfigExplana
 impl Config {
     pub fn load() -> LoadedConfig {
         let path = config_path();
-        let content = match read_effective_config(&path) {
-            Ok(Some(content)) => content,
-            Ok(None) => {
+        let (content, source_paths) = match observe_settings_config(&path) {
+            Ok((Some(content), paths)) => (content, paths),
+            Ok((None, _)) => {
                 return LoadedConfig {
                     config: Self::default(),
                     diagnostics: Vec::new(),
                     invalid_sections: Vec::new(),
+                    settings_sources: SettingsConfigSources::default(),
                 };
             }
             Err(err) => {
@@ -402,6 +468,7 @@ impl Config {
                     config: Self::default(),
                     diagnostics: vec![format!("{err}; using defaults")],
                     invalid_sections: Vec::new(),
+                    settings_sources: SettingsConfigSources::default(),
                 };
             }
         };
@@ -420,10 +487,18 @@ impl Config {
                     None,
                 ));
                 diagnostics.extend(config.collect_diagnostics());
+                let settings_sources = settings_sources_from_observation(
+                    &path,
+                    &content,
+                    source_paths,
+                    &[],
+                    config.theme.auto_switch,
+                );
                 LoadedConfig {
                     config,
                     diagnostics,
                     invalid_sections: Vec::new(),
+                    settings_sources,
                 }
             }
             Err(err) => {
@@ -432,6 +507,7 @@ impl Config {
                     config: Self::default(),
                     diagnostics: vec![format!("config parse error: {err}; using defaults")],
                     invalid_sections: Vec::new(),
+                    settings_sources: SettingsConfigSources::default(),
                 }
             }
         }
@@ -501,20 +577,29 @@ pub fn config_diagnostic_summary(diagnostics: &[String]) -> Option<String> {
 
 pub fn load_live_config() -> Result<LoadedConfig, Vec<String>> {
     let path = config_path();
-    let content = match read_effective_config(&path) {
-        Ok(Some(content)) => content,
-        Ok(None) => {
+    let (content, source_paths) = match observe_settings_config(&path) {
+        Ok((Some(content), paths)) => (content, paths),
+        Ok((None, _)) => {
             return Ok(LoadedConfig {
                 config: Config::default(),
                 diagnostics: Vec::new(),
                 invalid_sections: Vec::new(),
+                settings_sources: SettingsConfigSources::default(),
             });
         }
         Err(err) => {
             return Err(vec![format!("{err}; keeping current config")]);
         }
     };
-    load_live_config_from_str(&content)
+    let mut loaded = load_live_config_from_str(&content)?;
+    loaded.settings_sources = settings_sources_from_observation(
+        &path,
+        &content,
+        source_paths,
+        &loaded.invalid_sections,
+        loaded.config.theme.auto_switch,
+    );
+    Ok(loaded)
 }
 
 fn load_live_config_from_str(content: &str) -> Result<LoadedConfig, Vec<String>> {
@@ -637,6 +722,7 @@ fn load_live_config_from_str(content: &str) -> Result<LoadedConfig, Vec<String>>
         config,
         diagnostics,
         invalid_sections,
+        settings_sources: SettingsConfigSources::default(),
     })
 }
 
@@ -1183,12 +1269,22 @@ delivery = "off"
         std::env::remove_var(CONFIG_PATH_ENV_VAR);
         std::fs::remove_dir_all(dir).unwrap();
 
-        for loaded in [
-            startup,
-            reload.unwrap(),
-            selected_startup,
-            selected_reload.unwrap(),
-        ] {
+        let startup_reload = reload.unwrap();
+        let selected_reload = selected_reload.unwrap();
+        for loaded in [&startup, &startup_reload] {
+            assert!(loaded.settings_sources.sound_enabled.is_none());
+        }
+        for loaded in [&selected_startup, &selected_reload] {
+            assert_eq!(
+                loaded.settings_sources.sound_enabled.as_deref(),
+                Some("personal.toml")
+            );
+        }
+        for loaded in [startup, startup_reload, selected_startup, selected_reload] {
+            assert_eq!(
+                loaded.settings_sources.toast_delivery.as_deref(),
+                Some("work.toml")
+            );
             assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
             assert_eq!(loaded.config.advanced.scrollback_limit_bytes, 23456);
             assert_eq!(

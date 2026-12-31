@@ -368,6 +368,7 @@ pub struct LoadedConfig {
     pub config: Config,
     pub diagnostics: Vec<String>,
     pub invalid_sections: Vec<String>,
+    pub(crate) settings_sources: super::io::SettingsConfigSources,
 }
 
 #[derive(Debug, Clone, Serialize)]
