@@ -1085,6 +1085,12 @@
           "description": "Complete Agent-row overrides keyed by strict canonical agent id. Agents without an override use ui.sidebar.agents.rows."
         },
         {
+          "key": "ui.sidebar.agents.icons",
+          "type": "table of strings",
+          "default": "{}",
+          "description": "Glyph overrides for the agent_icon token, keyed by canonical agent ID or exact custom reported ID. Each value is one visible Unicode grapheme occupying one or two terminal cells, up to 128 bytes."
+        },
+        {
           "key": "ui.sidebar.spaces.row_gap",
           "type": "integer",
           "default": "0",

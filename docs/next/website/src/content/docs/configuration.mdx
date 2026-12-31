@@ -418,7 +418,7 @@ Agent rows accept these built-in tokens:
 - `workspace` — workspace name.
 - `tab` — tab name when available.
 - `pane` — pane name when available.
-- `agent_icon` — harness icon with distinct glyphs for Claude Code, Codex, Gemini CLI, GitHub Copilot, and Pi. Other agents use a generic agent glyph.
+- `agent_icon` — harness icon with distinct glyphs for Claude Code, Codex, Gemini CLI, GitHub Copilot, and Pi. Other agents use a generic agent glyph unless overridden in `ui.sidebar.agents.icons`.
 - `agent` — detected or reported agent display name.
 - `terminal_title` — latest OSC 0/2 terminal title after safety normalization.
 - `terminal_title_stripped` — the terminal title with one recognized leading activity or spinner glyph and its following whitespace removed.
@@ -435,6 +435,21 @@ Space rows accept these built-in tokens:
 
 Add `agent_icon` before `agent` to show the icon beside the label. Use only
 `agent` for the label alone, or only `agent_icon` for the icon alone.
+
+Use the canonical agent ID for a built-in harness and the exact reported ID for
+a custom harness. Put IDs containing periods in quotes. Each icon must be one
+visible Unicode grapheme occupying one or two terminal cells, up to 128 bytes.
+
+```toml
+[ui.sidebar.agents.icons]
+claude = "◆"
+goose = "🪿"
+"my.harness" = "♧"
+```
+
+Use `herdr config explain ui.sidebar.agents.icons.goose` to see the configured
+glyph and its source file. Each entry can be explained individually.
+
 Use a [Nerd Font Mono 3.5 or later](https://github.com/ryanoasis/nerd-fonts/releases/tag/v3.5.0)
 in your terminal for the Claude Code, Codex, GitHub Copilot, and generic
 agent glyphs. Gemini CLI uses a four-point sparkle and Pi uses π. Install the

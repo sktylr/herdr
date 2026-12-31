@@ -5,6 +5,8 @@ pub use rules::SidebarTokenRule;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 use crate::detect::Agent;
 
@@ -425,6 +427,31 @@ where
     Ok(rows_by_agent)
 }
 
+fn deserialize_agent_icons<'de, D>(deserializer: D) -> Result<BTreeMap<String, String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let icons = BTreeMap::<String, String>::deserialize(deserializer)?;
+    for (id, icon) in &icons {
+        if id.is_empty() {
+            return Err(serde::de::Error::custom(
+                "sidebar agent icon IDs must not be empty",
+            ));
+        }
+        if icon.trim().is_empty()
+            || icon.chars().any(char::is_control)
+            || icon.len() > 128
+            || icon.graphemes(true).count() != 1
+            || !matches!(UnicodeWidthStr::width(icon.as_str()), 1 | 2)
+        {
+            return Err(serde::de::Error::custom(format!(
+                "sidebar agent icon for `{id}` must be one visible Unicode grapheme at most 128 bytes long"
+            )));
+        }
+    }
+    Ok(icons)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct AgentsSidebarConfig {
@@ -432,6 +459,9 @@ pub struct AgentsSidebarConfig {
     pub rows: AgentSidebarRows,
     #[serde(default, deserialize_with = "deserialize_rows_by_agent")]
     pub rows_by_agent: BTreeMap<String, AgentSidebarRows>,
+    /// Optional glyph overrides keyed by canonical agent ID or raw reported ID.
+    #[serde(default, deserialize_with = "deserialize_agent_icons")]
+    pub icons: BTreeMap<String, String>,
     pub row_gap: u16,
 }
 
@@ -456,6 +486,7 @@ impl Default for AgentsSidebarConfig {
                 vec![AgentSidebarToken::Agent],
             ],
             rows_by_agent: BTreeMap::new(),
+            icons: BTreeMap::new(),
             row_gap: DEFAULT_SIDEBAR_ROW_GAP,
         }
     }
@@ -616,12 +647,23 @@ rows = [[{ token = "git_status", fg = "#ff00aa" }], [{ token = "$jj", bold = tru
     }
 
     #[test]
+    fn configured_agent_icons_must_be_one_visible_unicode_grapheme() {
+        for icon in ["\"\"", "\" \"", "\"two\"", "\"́\"", "\"\\u001b\""] {
+            let input = format!("[agents.icons]\nclaude = {icon}\n");
+            assert!(toml::from_str::<SidebarConfig>(&input).is_err(), "{icon}");
+        }
+    }
+
+    #[test]
     fn conditional_sidebar_rules_round_trip() {
         let input = r##"
 [agents]
 rows = [[{ token = "machine", fg = "#fff", rules = [{ equals = "Local", fg = "#f00" }, { starts_with = "fed", ignore_case = true, bold = true }] }]]
 [agents.rows_by_agent]
 pi = [[{ token = "$load", rules = [{ gt = 80, dim = false }, { lt = 20.5, dim = true }] }]]
+[agents.icons]
+claude = "◆"
+goose = "🪿"
 [spaces]
 rows = [[{ token = "$status", rules = [{ contains = "error", bold = true }] }]]
 "##;

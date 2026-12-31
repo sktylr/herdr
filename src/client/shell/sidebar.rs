@@ -236,7 +236,7 @@ pub(in crate::client::shell) fn workspace_rows(
     status: crate::api::schema::AgentStatus,
     indented: bool,
     config: &SpacesSidebarConfig,
-) -> Vec<Vec<crate::ui::ResolvedToken>> {
+) -> Vec<Vec<crate::ui::ResolvedToken<'static>>> {
     let label = if indented && !workspace.custom_label {
         workspace
             .branch
@@ -266,7 +266,7 @@ pub(in crate::client::shell) fn render_workspace_rows(
     status: crate::api::schema::AgentStatus,
     indicators: crate::config::StatusIndicatorStyle,
     entry: &WorkspaceEntry,
-    rows: &[Vec<crate::ui::ResolvedToken>],
+    rows: &[Vec<crate::ui::ResolvedToken<'_>>],
     focused: bool,
     selected: bool,
     navigating: bool,

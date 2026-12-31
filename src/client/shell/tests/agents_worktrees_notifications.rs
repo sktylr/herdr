@@ -700,7 +700,8 @@ fn agent_sidebar_honors_priority_symbols_tokens_and_stable_hits() {
     projected.agents.push(ClientShellAgent {
         pane_id: "pane_3".into(),
         workspace_id: "ws_2".into(),
-        name: Some("third agent".into()),
+        display_agent: Some("third agent".into()),
+        agent: Some("goose".into()),
         state_change_seq: 30,
         ..projected.agents[1].clone()
     });
@@ -710,7 +711,16 @@ fn agent_sidebar_honors_priority_symbols_tokens_and_stable_hits() {
     config.ui.status_indicators = crate::config::StatusIndicatorStyle::Symbols;
     config.ui.sidebar.spaces.rows = vec![vec![crate::config::SpaceSidebarToken::Workspace]];
     config.ui.sidebar.agents.row_gap = 1;
-    config.ui.sidebar.agents.rows = vec![vec![crate::config::AgentSidebarToken::Agent]];
+    config.ui.sidebar.agents.rows = vec![vec![
+        crate::config::AgentSidebarToken::AgentIcon,
+        crate::config::AgentSidebarToken::Agent,
+    ]];
+    config
+        .ui
+        .sidebar
+        .agents
+        .icons
+        .insert("goose".into(), "🪿".into());
     config.ui.sidebar.agents.rows_by_agent.insert(
         "pi".into(),
         vec![
@@ -741,6 +751,11 @@ fn agent_sidebar_honors_priority_symbols_tokens_and_stable_hits() {
         .join("\n");
     assert!(text.contains("× needs input"), "frame: {text}");
     assert!(text.contains("pi two"), "frame: {text}");
+    assert!(
+        text.lines()
+            .any(|line| line.contains("🪿") && line.contains("third agent")),
+        "frame: {text}"
+    );
     assert!(text.contains("waiting for"), "frame: {text}");
     assert_eq!(
         state
