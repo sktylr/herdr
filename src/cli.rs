@@ -306,11 +306,15 @@ fn run_config_command(args: &[String]) -> std::io::Result<i32> {
 }
 
 fn config_explain(args: &[String]) -> std::io::Result<i32> {
-    let [key] = args else {
-        eprintln!("usage: herdr config explain <dotted-key>");
-        return Ok(2);
+    let (key, include_layers) = match args {
+        [key] if key != "--layers" => (key.as_str(), false),
+        [key, flag] if key != "--layers" && flag == "--layers" => (key.as_str(), true),
+        _ => {
+            eprintln!("usage: herdr config explain <dotted-key> [--layers]");
+            return Ok(2);
+        }
     };
-    match crate::config::explain_config_key(&crate::config::config_path(), key) {
+    match crate::config::explain_config_key(&crate::config::config_path(), key, include_layers) {
         Ok(explanation) => {
             if explanation.invalid_config {
                 eprintln!("Config could not be loaded. Herdr starts with built-in defaults. Run herdr config check for details.");
@@ -319,8 +323,26 @@ fn config_explain(args: &[String]) -> std::io::Result<i32> {
             if explanation.sources.is_empty() {
                 println!("source: built-in default");
             } else {
-                for path in explanation.sources {
+                for path in &explanation.sources {
                     println!("source: {}", path.display());
+                }
+            }
+            if include_layers {
+                if explanation.invalid_config {
+                    println!("parsed layers (load order, config failed to load):");
+                } else {
+                    println!("layers (load order):");
+                }
+                if explanation.layers.is_empty() {
+                    println!("  (no values found)");
+                }
+                for layer in explanation.layers {
+                    println!(
+                        "  {}: {} = {}",
+                        layer.source.display(),
+                        layer.key,
+                        layer.value
+                    );
                 }
             }
             Ok(0)
@@ -1007,7 +1029,9 @@ fn print_session_error(code: &str, message: &str) {
 fn print_config_help() {
     eprintln!("herdr config commands:");
     eprintln!("  herdr config check  validate config.toml and print diagnostics");
-    eprintln!("  herdr config explain <dotted-key>  show a startup setting and its source");
+    eprintln!(
+        "  herdr config explain <dotted-key> [--layers]  show a startup setting and its source"
+    );
     eprintln!("  herdr config reset-keys  back up config.toml and remove custom keybindings");
 }
 

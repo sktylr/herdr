@@ -53,6 +53,7 @@ Inspect a startup configuration setting and the file layer that supplies it:
 
 ```bash
 herdr config explain ui.toast.delivery
+herdr config explain ui.toast.delivery --layers
 ```
 
 The command follows the local startup config order: the entry file, each
@@ -63,6 +64,9 @@ value appear as JSON null. If the files cannot be loaded, the command warns and
 shows the built-in value Herdr uses at startup. Herdr may further validate
 values when applying them, such as resolving keybinding conflicts. Live reload
 and saved client preferences can also affect a running session.
+Add `--layers` to list each file that sets the key, in load order, with the
+value found in that file. The merged value and source shown first remain the
+effective result, including when a legacy spelling is ignored by precedence.
 
 ## Saved SSH machines
 

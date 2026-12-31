@@ -190,7 +190,11 @@ fn config_layer_path(path: &Path, key: &str, value: &toml::Value) -> Result<Path
     Ok(path.parent().unwrap_or_else(|| Path::new(".")).join(name))
 }
 
-fn read_config_layer(path: &Path, layer: &str) -> Result<toml::Table, String> {
+fn read_config_layer(
+    path: &Path,
+    layer: &str,
+    observe: &mut impl FnMut(&Path, &toml::Table),
+) -> Result<toml::Table, String> {
     let content = std::fs::read_to_string(path)
         .map_err(|err| format!("config read error: {layer} file {}: {err}", path.display()))?;
     let mut table = normalize_utf8_bom(&content)
@@ -205,6 +209,7 @@ fn read_config_layer(path: &Path, layer: &str) -> Result<toml::Table, String> {
             path.display()
         ));
     }
+    observe(path, &table);
     canonicalize_config_aliases(&mut table);
     Ok(table)
 }
@@ -228,12 +233,11 @@ fn read_config_observing_layers(
     };
     let files = entry.remove(CONFIG_FILE_KEY);
     let legacy_override = entry.remove(CONFIG_OVERRIDE_KEY);
+    observe(path, &entry);
     if files.is_none() && legacy_override.is_none() {
-        observe(path, &entry);
         return Ok(Some(content));
     }
     canonicalize_config_aliases(&mut entry);
-    observe(path, &entry);
     if let Some(files) = files {
         let toml::Value::Array(files) = files else {
             return Err(format!(
@@ -243,15 +247,13 @@ fn read_config_observing_layers(
         };
         for value in files {
             let layer_path = config_layer_path(path, CONFIG_FILE_KEY, &value)?;
-            let layer = read_config_layer(&layer_path, "included")?;
-            observe(&layer_path, &layer);
+            let layer = read_config_layer(&layer_path, "included", &mut observe)?;
             merge_config_tables(&mut entry, layer);
         }
     }
     if let Some(value) = legacy_override {
         let layer_path = config_layer_path(path, CONFIG_OVERRIDE_KEY, &value)?;
-        let layer = read_config_layer(&layer_path, "override")?;
-        observe(&layer_path, &layer);
+        let layer = read_config_layer(&layer_path, "override", &mut observe)?;
         merge_config_tables(&mut entry, layer);
     }
     toml::to_string(&entry)
@@ -273,19 +275,31 @@ fn config_json_value<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a 
         .try_fold(value, |value, part| value.get(part))
 }
 
-pub(crate) struct ConfigExplanation {
+pub(crate) struct ConfigExplanation<'a> {
     pub(crate) value: serde_json::Value,
     pub(crate) sources: Vec<PathBuf>,
     pub(crate) invalid_config: bool,
+    pub(crate) layers: Vec<ConfigExplanationLayer<'a>>,
 }
 
-pub(crate) fn explain_config_key(path: &Path, key: &str) -> Result<ConfigExplanation, String> {
+pub(crate) struct ConfigExplanationLayer<'a> {
+    pub(crate) source: PathBuf,
+    pub(crate) key: &'a str,
+    pub(crate) value: toml::Value,
+}
+
+pub(crate) fn explain_config_key<'a>(
+    path: &Path,
+    key: &'a str,
+    include_layers: bool,
+) -> Result<ConfigExplanation<'a>, String> {
     use serde_json::Value;
 
     if key.split('.').any(str::is_empty) {
         return Err("config key must be a non-empty dotted key".into());
     }
-    let (canonical_key, alternate) = match ordinary_config_alias(key) {
+    let ordinary_alias = ordinary_config_alias(key);
+    let (canonical_key, alternate) = match ordinary_alias {
         Some((canonical, alias)) => (canonical, Some(alias)),
         None => match key {
             "keys.prefix" => ("keys.prefix", Some("keys.extra_prefixes")),
@@ -300,11 +314,22 @@ pub(crate) fn explain_config_key(path: &Path, key: &str) -> Result<ConfigExplana
         },
     };
     let mut sources = [None, None];
+    let mut layers = Vec::new();
     let candidates = [Some(canonical_key), alternate];
     let content = read_config_observing_layers(path, |file, layer| {
-        for (candidate, source) in candidates.into_iter().zip(&mut sources) {
-            if candidate.is_some_and(|candidate| config_table_value(layer, candidate).is_some()) {
-                *source = Some(file.to_path_buf());
+        for (slot, candidate) in candidates.into_iter().enumerate() {
+            if let Some(candidate) = candidate {
+                if let Some(value) = config_table_value(layer, candidate) {
+                    let source_slot = if ordinary_alias.is_some() { 0 } else { slot };
+                    sources[source_slot] = Some(file.to_path_buf());
+                    if include_layers {
+                        layers.push(ConfigExplanationLayer {
+                            source: file.to_path_buf(),
+                            key: candidate,
+                            value: value.clone(),
+                        });
+                    }
+                }
             }
         }
     });
@@ -320,12 +345,21 @@ pub(crate) fn explain_config_key(path: &Path, key: &str) -> Result<ConfigExplana
     });
     let invalid_config = config_and_table.is_err();
     let (config, configured) = config_and_table.unwrap_or_default();
-    for (candidate, source) in candidates.into_iter().zip(&mut sources) {
-        if candidate
-            .and_then(|candidate| config_table_value(&configured, candidate))
-            .is_none()
+    if let Some((canonical, alias)) = ordinary_alias {
+        // Standalone files keep their original spelling during deserialization.
+        if config_table_value(&configured, canonical).is_none()
+            && config_table_value(&configured, alias).is_none()
         {
-            *source = None;
+            sources[0] = None;
+        }
+    } else {
+        for (candidate, source) in candidates.into_iter().zip(&mut sources) {
+            if candidate
+                .and_then(|candidate| config_table_value(&configured, candidate))
+                .is_none()
+            {
+                *source = None;
+            }
         }
     }
     let typed = serde_json::to_value(&config).map_err(|error| error.to_string())?;
@@ -381,6 +415,7 @@ pub(crate) fn explain_config_key(path: &Path, key: &str) -> Result<ConfigExplana
         value,
         sources,
         invalid_config,
+        layers,
     })
 }
 
@@ -1239,10 +1274,11 @@ delivery = "off"
         let entry = dir.join("config.toml");
         let first = dir.join("first.toml");
         let second = dir.join("second.toml");
+        let legacy = dir.join("legacy.toml");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             &entry,
-            "config_file = [\"first.toml\", \"second.toml\"]\n[ui.toast]\ndelivery = \"herdr\"\n",
+            "config_file = [\"first.toml\", \"second.toml\"]\nconfig_override = \"legacy.toml\"\n[ui.toast]\ndelivery = \"herdr\"\n",
         )
         .unwrap();
         std::fs::write(
@@ -1255,65 +1291,111 @@ delivery = "off"
             "[ui.toast]\ndelivery = \"system\"\n[advanced]\nscrollback_lines = 222\n",
         )
         .unwrap();
+        std::fs::write(&legacy, "[ui.toast]\nenabled = false\n").unwrap();
 
-        let explanation = explain_config_key(&entry, "ui.toast.delivery").unwrap();
+        let explanation = explain_config_key(&entry, "ui.toast.delivery", false).unwrap();
         assert_eq!(explanation.value, "system");
-        assert_eq!(explanation.sources, [second.clone()]);
+        assert_eq!(
+            explanation.sources.as_slice(),
+            std::slice::from_ref(&second)
+        );
+        let layered = explain_config_key(&entry, "ui.toast.delivery", true).unwrap();
+        assert_eq!(layered.sources.as_slice(), std::slice::from_ref(&second));
+        assert_eq!(
+            layered
+                .layers
+                .iter()
+                .map(|layer| (layer.source.as_path(), layer.key, layer.value.to_string()))
+                .collect::<Vec<_>>(),
+            [
+                (entry.as_path(), "ui.toast.delivery", "\"herdr\"".to_owned()),
+                (
+                    first.as_path(),
+                    "ui.toast.delivery",
+                    "\"terminal\"".to_owned()
+                ),
+                (
+                    second.as_path(),
+                    "ui.toast.delivery",
+                    "\"system\"".to_owned()
+                ),
+                (legacy.as_path(), "ui.toast.enabled", "false".to_owned()),
+            ]
+        );
 
         for key in [
             "advanced.scrollback_limit_bytes",
             "advanced.scrollback_lines",
         ] {
-            let explanation = explain_config_key(&entry, key).unwrap();
+            let explanation = explain_config_key(&entry, key, false).unwrap();
             assert_eq!(explanation.value, 222);
-            assert_eq!(explanation.sources, [second.clone()]);
+            assert_eq!(
+                explanation.sources.as_slice(),
+                std::slice::from_ref(&second)
+            );
         }
+        let layered = explain_config_key(&entry, "advanced.scrollback_lines", true).unwrap();
+        assert_eq!(
+            layered
+                .layers
+                .iter()
+                .map(|layer| (layer.key, layer.value.as_integer().unwrap()))
+                .collect::<Vec<_>>(),
+            [
+                ("advanced.scrollback_limit_bytes", 111),
+                ("advanced.scrollback_lines", 222),
+            ]
+        );
 
         std::fs::write(
             &entry,
             "[keys]\nfullscreen = \"prefix+z\"\n[terminal]\nnew_cwd = \"~/Projects\"\n",
         )
         .unwrap();
-        let explanation = explain_config_key(&entry, "keys.zoom").unwrap();
+        let explanation = explain_config_key(&entry, "keys.zoom", false).unwrap();
         assert_eq!(explanation.value, "prefix+z");
-        assert_eq!(explanation.sources, [entry.clone()]);
+        assert_eq!(explanation.sources.as_slice(), std::slice::from_ref(&entry));
         assert_eq!(
-            explain_config_key(&entry, "ui.pane_gaps").unwrap().value,
+            explain_config_key(&entry, "ui.pane_gaps", false)
+                .unwrap()
+                .value,
             true
         );
         assert_eq!(
-            explain_config_key(&entry, "terminal.new_cwd")
+            explain_config_key(&entry, "terminal.new_cwd", false)
                 .unwrap()
                 .value,
             "~/Projects"
         );
-        assert!(explain_config_key(&entry, "ui..typo").is_err());
-        assert!(explain_config_key(&entry, "ui.not_a_setting").is_err());
-        assert!(explain_config_key(&entry, "ui.toast").is_err());
-        assert!(explain_config_key(&dir.join("missing.toml"), "server.headless_cols").is_ok());
+        assert!(explain_config_key(&entry, "ui..typo", false).is_err());
+        assert!(explain_config_key(&entry, "ui.not_a_setting", false).is_err());
+        assert!(explain_config_key(&entry, "ui.toast", false).is_err());
+        assert!(
+            explain_config_key(&dir.join("missing.toml"), "server.headless_cols", false).is_ok()
+        );
 
         std::fs::write(
             &entry,
             "[ui.toast]\nenabled = true\n[experimental]\nkitty_graphics = false\n",
         )
         .unwrap();
-        let explanation = explain_config_key(&entry, "ui.toast.delivery").unwrap();
+        let explanation = explain_config_key(&entry, "ui.toast.delivery", false).unwrap();
         assert_eq!(explanation.value, "herdr");
-        assert_eq!(explanation.sources, [entry.clone()]);
-        let explanation = explain_config_key(&entry, "terminal.kitty_graphics").unwrap();
+        assert_eq!(explanation.sources.as_slice(), std::slice::from_ref(&entry));
+        let explanation = explain_config_key(&entry, "terminal.kitty_graphics", false).unwrap();
         assert_eq!(explanation.value, false);
-        assert_eq!(explanation.sources, [entry.clone()]);
+        assert_eq!(explanation.sources.as_slice(), std::slice::from_ref(&entry));
 
         std::fs::write(&entry, "config_file = [\"first.toml\", \"second.toml\"]\n[experimental]\nkitty_graphics = false\n").unwrap();
         std::fs::write(&first, "experimental = []\n").unwrap();
         std::fs::write(&second, "[experimental]\nallow_nested = true\n").unwrap();
-        let explanation = explain_config_key(&entry, "terminal.kitty_graphics").unwrap();
+        let explanation = explain_config_key(&entry, "terminal.kitty_graphics", false).unwrap();
         assert_eq!(explanation.value, true);
         assert!(explanation.sources.is_empty());
         assert!(!explanation.invalid_config);
 
         std::fs::write(&second, "[experimental]\nallow_nested = \"invalid\"\n").unwrap();
-        let explanation = explain_config_key(&entry, "terminal.kitty_graphics").unwrap();
+        let explanation = explain_config_key(&entry, "terminal.kitty_graphics", false).unwrap();
         assert_eq!(explanation.value, true);
         assert!(explanation.sources.is_empty());
         assert!(explanation.invalid_config);
