@@ -185,7 +185,9 @@ dark_name = "catppuccin"
     );
     let mut config = config;
     config.ui.sound.enabled = false;
-    state.config.apply_live_config(&config, &[], &[]);
+    state
+        .config
+        .apply_live_config(&config, &[], &[], Default::default());
     state.refresh_host_palette();
     assert_eq!(state.config.palette, preview);
     assert_eq!(state.config.theme_name, "dracula");
@@ -219,7 +221,9 @@ fn settings_cancel_after_config_reload_keeps_rollback_name_and_palette_together(
 
         config.theme.name = Some("nord".into());
         config.theme.light_name = Some("one-light".into());
-        state.config.apply_live_config(&config, &[], &[]);
+        state
+            .config
+            .apply_live_config(&config, &[], &[], Default::default());
         state.refresh_host_palette();
         assert_eq!(state.config.theme_name, "dracula");
         assert_eq!(state.config.palette, preview);
@@ -461,9 +465,14 @@ fn invalid_experimental_reload_keeps_input_source_preference() {
     let mut shell = ClientShellConfig::from_config(&Config::default());
     shell.switch_ascii_input_source_in_prefix = true;
     let config = Config::default();
-    shell.apply_live_config(&config, &[], &["experimental".to_owned()]);
+    shell.apply_live_config(
+        &config,
+        &[],
+        &["experimental".to_owned()],
+        Default::default(),
+    );
     assert!(shell.switch_ascii_input_source_in_prefix);
-    shell.apply_live_config(&config, &[], &[]);
+    shell.apply_live_config(&config, &[], &[], Default::default());
     assert!(!shell.switch_ascii_input_source_in_prefix);
 }
 

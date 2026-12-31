@@ -653,7 +653,7 @@ fn live_client_config_keeps_sound_diagnostics() {
     let mut config = Config::default();
     config.ui.sound.path = Some(std::path::PathBuf::from("invalid.wav"));
 
-    let diagnostics = shell_config.apply_live_config(&config, &[], &[]);
+    let diagnostics = shell_config.apply_live_config(&config, &[], &[], Default::default());
     assert!(diagnostics
         .iter()
         .any(|diagnostic| diagnostic.contains("expected an mp3 file")));

@@ -198,7 +198,7 @@ impl ClientShellState {
                     return;
                 };
                 if self.save_settings_edit(crate::config::ConfigEdit::Theme(name), outcome) {
-                    self.overlay = None;
+                    self.cancel_settings_overlay();
                 }
             }
             ClientSettingsSection::Indicators => {

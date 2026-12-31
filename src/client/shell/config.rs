@@ -101,6 +101,7 @@ impl ClientShellState {
                     &loaded.config,
                     &loaded.diagnostics,
                     &loaded.invalid_sections,
+                    loaded.settings_sources,
                 );
                 self.refresh_host_palette();
                 if !self.sidebar_width_manual {
@@ -175,6 +176,7 @@ impl ClientShellConfig {
                 .experimental
                 .switch_ascii_input_source_in_prefix,
             local_config_path: crate::config::config_path(),
+            settings_config_sources: crate::config::SettingsConfigSources::default(),
             preferences_path: None,
             preferences: preferences::ClientChromePreferences::default(),
             startup_config_diagnostic: None,
@@ -184,6 +186,14 @@ impl ClientShellConfig {
 
     pub(crate) fn with_startup_config_diagnostic(mut self, diagnostic: Option<String>) -> Self {
         self.startup_config_diagnostic = diagnostic;
+        self
+    }
+
+    pub(crate) fn with_settings_config_sources(
+        mut self,
+        sources: crate::config::SettingsConfigSources,
+    ) -> Self {
+        self.settings_config_sources = sources;
         self
     }
 
@@ -330,6 +340,7 @@ impl ClientShellConfig {
         config: &Config,
         load_diagnostics: &[String],
         invalid_sections: &[String],
+        settings_sources: crate::config::SettingsConfigSources,
     ) -> Vec<String> {
         let mut diagnostics = load_diagnostics.to_vec();
         let invalid_section =
@@ -374,6 +385,9 @@ impl ClientShellConfig {
                 self.status_indicators = ui.status_indicators;
                 self.sound_enabled = ui.sound.enabled;
                 self.toast_delivery = ui.toast.delivery;
+                self.settings_config_sources.status_indicators = settings_sources.status_indicators;
+                self.settings_config_sources.sound_enabled = settings_sources.sound_enabled;
+                self.settings_config_sources.toast_delivery = settings_sources.toast_delivery;
                 self.toast_delay_seconds = ui.toast.delay_seconds;
                 self.toast_position = ui.toast.herdr.position;
                 self.copy_on_select = ui.copy_on_select;
@@ -390,6 +404,8 @@ impl ClientShellConfig {
         }
 
         if !invalid_section("theme") {
+            self.settings_config_sources.theme_name = settings_sources.theme_name;
+            self.settings_config_sources.theme_auto_switch = settings_sources.theme_auto_switch;
             self.theme_runtime = crate::app::client_theme_runtime_from_config(config);
             self.theme_name = self.theme_runtime.manual_name.clone();
             self.palette = crate::app::client_palette_from_config(config);
@@ -506,7 +522,7 @@ mod tests {
         next.ui.sidebar.agents = toml::from_str("rows = [[{ token = 'machine', rules = [{ equals = 'Local', bold = true }] }]]\nrow_gap = 2").unwrap();
         next.keys.prefix = crate::config::BindingConfig::one("ctrl+a");
 
-        let diagnostics = shell.apply_live_config(&next, &[], &[]);
+        let diagnostics = shell.apply_live_config(&next, &[], &[], Default::default());
 
         assert!(diagnostics.is_empty());
         assert_eq!(shell.sidebar_width, 31);
@@ -532,6 +548,7 @@ mod tests {
             &Config::default(),
             &[],
             &["ui".to_owned(), "keys".to_owned()],
+            Default::default(),
         );
         assert_eq!(shell.agents, previous);
         assert_eq!(
@@ -575,7 +592,7 @@ mod tests {
         invalid.ui.sidebar_width = 35;
         invalid.keys.prefix = crate::config::BindingConfig::one("ctrl+a");
         let invalid_sections = vec!["ui".to_owned(), "keys".to_owned()];
-        shell.apply_live_config(&invalid, &[], &invalid_sections);
+        shell.apply_live_config(&invalid, &[], &invalid_sections, Default::default());
 
         assert_eq!(shell.sidebar_width, 29);
         assert_eq!(
