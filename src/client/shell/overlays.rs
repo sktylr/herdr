@@ -761,21 +761,10 @@ fn render_navigator_overlay(
     let rows = super::aggregate_navigation::navigator_rows(endpoints, active_endpoint_id, n);
     let search = if n.search_focused {
         " / ".to_owned()
-    } else if let Some(f) = n.filter {
-        format!(
-            " / {}",
-            match f {
-                ClientNavigatorFilter::Blocked => "blocked",
-                ClientNavigatorFilter::Working => "working",
-                ClientNavigatorFilter::Idle => "idle",
-                ClientNavigatorFilter::Done => "done",
-                ClientNavigatorFilter::NeedsAttention => "needs attention",
-            }
-        )
-    } else if n.query.is_empty() {
-        " / search agents and terminals".to_owned()
+    } else if !n.query.is_empty() {
+        format!(" / {}", n.query.as_str())
     } else {
-        format!(" / {}", n.query)
+        " / search agents and terminals".to_owned()
     };
     let terminal_count = rows
         .iter()
@@ -789,25 +778,20 @@ fn render_navigator_overlay(
             "terminals"
         }
     );
-    put_text(
-        b,
-        i.x,
-        i.y,
-        i.width.saturating_sub(display_width(&count) + 1),
-        &search,
-        Style::default()
-            .fg(if n.search_focused { p.text } else { p.overlay0 })
-            .bg(p.panel_bg),
-    );
+    let count = if i.width < display_width(&count) + 10 {
+        terminal_count.to_string()
+    } else {
+        count
+    };
+    let search_width = i.width.saturating_sub(display_width(&count) + 1);
+    let search_style = Style::default()
+        .fg(if n.search_focused { p.text } else { p.overlay0 })
+        .bg(p.panel_bg);
+    put_text(b, i.x, i.y, search_width, &search, search_style);
     let cursor = if n.search_focused {
         text_editor::render(
             b,
-            Rect::new(
-                i.x + 3,
-                i.y,
-                i.width.saturating_sub(4 + display_width(&count)),
-                1,
-            ),
+            Rect::new(i.x + 3, i.y, search_width.saturating_sub(3), 1),
             &n.query,
             Style::default().fg(p.text).bg(p.panel_bg),
         )
@@ -829,6 +813,23 @@ fn render_navigator_overlay(
         &"─".repeat(i.width as usize),
         Style::default().fg(p.surface1).bg(p.panel_bg),
     );
+    if let Some(filter) = n.filter {
+        let label = match filter {
+            ClientNavigatorFilter::Blocked => "blocked",
+            ClientNavigatorFilter::Working => "working",
+            ClientNavigatorFilter::Idle => "idle",
+            ClientNavigatorFilter::Done => "done",
+            ClientNavigatorFilter::NeedsAttention => "needs attention",
+        };
+        put_text(
+            b,
+            i.x + 1,
+            i.y + 1,
+            i.width.saturating_sub(2),
+            label,
+            Style::default().fg(p.overlay0).bg(p.panel_bg),
+        );
+    }
     let body = Rect::new(i.x, i.y + 2, i.width, i.height.saturating_sub(5));
     let selected = super::aggregate_navigation::navigator_selected_index(&rows, n).unwrap_or(0);
     let max = rows.len().saturating_sub(body.height as usize);

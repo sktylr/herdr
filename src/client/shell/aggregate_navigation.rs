@@ -480,7 +480,7 @@ fn append_navigator_rows(
             }
         }
         if !filtering
-            || (attention.is_none() && endpoint_query_matches)
+            || (navigator.filter.is_none() && attention.is_none() && endpoint_query_matches)
             || !endpoint_rows.is_empty()
         {
             if federated {

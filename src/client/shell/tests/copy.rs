@@ -1882,6 +1882,10 @@ fn navigator_owns_search_mouse_selection_and_stable_target_focus() {
     assert!(navigator_text.contains("terminal"));
     assert!(!navigator_text.contains("pane 1"));
 
+    if let Some(ClientShellOverlay::Navigator(navigator)) = state.overlay.as_mut() {
+        navigator.filter = Some(ClientNavigatorFilter::NeedsAttention);
+    }
+    state.compose(106, 30).expect("filtered navigator");
     let search = state.hits.navigator_search;
     let focus_search =
         state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
@@ -1892,9 +1896,10 @@ fn navigator_owns_search_mouse_selection_and_stable_target_focus() {
         })]);
     assert!(focus_search.repaint);
     assert!(matches!(
-        state.overlay,
+        &state.overlay,
         Some(ClientShellOverlay::Navigator(ClientNavigatorOverlay {
             search_focused: true,
+            filter: Some(ClientNavigatorFilter::NeedsAttention),
             ..
         }))
     ));
@@ -1907,6 +1912,83 @@ fn navigator_owns_search_mouse_selection_and_stable_target_focus() {
 
     state.handle_input_bytes(b"\x1b");
     state.handle_input_bytes(b"a");
+    state.handle_input_bytes(b"n");
+    state.handle_input_bytes(b"/");
+    let combined = state.compose(24, 18).expect("narrow combined navigator");
+    let search_row = state.hits.navigator_search.y as usize;
+    let combined_rows = combined
+        .cells
+        .chunks(combined.width as usize)
+        .map(|row| {
+            row.iter()
+                .map(|cell| cell.symbol.as_str())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>();
+    assert!(combined_rows[search_row].contains("client"));
+    assert!(combined_rows[search_row + 1].contains("needs attention"));
+    assert!(combined
+        .cursor
+        .as_ref()
+        .is_some_and(|cursor| cursor.visible));
+    state.handle_raw_events(vec![RawInputEvent::Paste("x".into())]);
+    state.handle_raw_events(vec![RawInputEvent::Key(crate::input::TerminalKey::new(
+        KeyCode::Backspace,
+        KeyModifiers::empty(),
+    ))]);
+    state.handle_input_bytes(b"\x1b");
+    assert!(matches!(
+        &state.overlay,
+        Some(ClientShellOverlay::Navigator(ClientNavigatorOverlay {
+            query,
+            filter: Some(ClientNavigatorFilter::NeedsAttention),
+            search_focused: false,
+            ..
+        })) if query.as_str() == "client"
+    ));
+    let after_escape = state.compose(24, 18).expect("status after search edit");
+    let search_row = state.hits.navigator_search.y as usize;
+    let after_escape_rows = after_escape
+        .cells
+        .chunks(after_escape.width as usize)
+        .map(|row| {
+            row.iter()
+                .map(|cell| cell.symbol.as_str())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>();
+    assert!(after_escape_rows[search_row].contains("client"));
+    assert!(after_escape_rows[search_row + 1].contains("needs attention"));
+    state.handle_raw_events(vec![RawInputEvent::Key(crate::input::TerminalKey::new(
+        KeyCode::Backspace,
+        KeyModifiers::empty(),
+    ))]);
+    assert!(matches!(
+        &state.overlay,
+        Some(ClientShellOverlay::Navigator(ClientNavigatorOverlay {
+            query,
+            filter: None,
+            ..
+        })) if query.as_str() == "client"
+    ));
+    state.handle_input_bytes(b"b");
+    assert!(matches!(
+        &state.overlay,
+        Some(ClientShellOverlay::Navigator(ClientNavigatorOverlay {
+            query,
+            filter: Some(ClientNavigatorFilter::Blocked),
+            ..
+        })) if query.as_str() == "client"
+    ));
+    state.handle_input_bytes(b"a");
+    assert!(matches!(
+        &state.overlay,
+        Some(ClientShellOverlay::Navigator(ClientNavigatorOverlay {
+            query,
+            filter: None,
+            ..
+        })) if query.as_str() == "client"
+    ));
     state.compose(106, 30).expect("navigator rows");
     let pane_target = {
         let ClientShellOverlay::Navigator(navigator) = state.overlay.as_ref().expect("navigator")
