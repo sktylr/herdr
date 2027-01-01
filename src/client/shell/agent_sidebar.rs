@@ -10,11 +10,11 @@ use ratatui::{
 
 use super::*;
 
-pub(super) struct AgentRow {
+pub(super) struct AgentRow<'a> {
     pub(super) pane_id: String,
     pub(super) status: crate::api::schema::AgentStatus,
     pub(super) focused: bool,
-    pub(super) rows: Vec<Vec<crate::ui::ResolvedToken>>,
+    pub(super) rows: Vec<Vec<crate::ui::ResolvedToken<'a>>>,
 }
 
 pub(super) fn ordered_agents(
@@ -45,13 +45,13 @@ pub(super) fn ordered_agents(
     agents
 }
 
-pub(super) fn agent_row(
+pub(super) fn agent_row<'a>(
     snapshot: &ClientShellSnapshot,
     workspace: &ClientShellWorkspace,
     agent: &crate::protocol::ClientShellAgent,
-    config: &ClientShellConfig,
+    config: &'a ClientShellConfig,
     machine: Option<&str>,
-) -> AgentRow {
+) -> AgentRow<'a> {
     let tab = snapshot.tabs.iter().find(|tab| tab.tab_id == agent.tab_id);
     let pane = snapshot
         .panes
@@ -99,6 +99,7 @@ pub(super) fn agent_row(
             terminal_title: agent.terminal_title.as_deref(),
             terminal_title_stripped: agent.terminal_title_stripped.as_deref(),
             canonical_agent,
+            reported_agent: agent.agent.as_deref(),
             tokens: &tokens,
         },
         state_text,
@@ -114,7 +115,7 @@ pub(super) fn agent_row(
 pub(super) fn render_agent_row(
     buffer: &mut Buffer,
     rect: Rect,
-    row: &AgentRow,
+    row: &AgentRow<'_>,
     config: &ClientShellConfig,
 ) {
     let palette = &config.palette;

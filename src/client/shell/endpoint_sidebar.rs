@@ -10,11 +10,11 @@ enum SidebarRow<'a> {
         snapshot: &'a ClientShellSnapshot,
         entry: WorkspaceEntry,
         status: crate::api::schema::AgentStatus,
-        tokens: Vec<Vec<crate::ui::ResolvedToken>>,
+        tokens: Vec<Vec<crate::ui::ResolvedToken<'static>>>,
     },
     Agent {
         endpoint: usize,
-        row: AgentRow,
+        row: AgentRow<'a>,
         indent: u16,
     },
 }
@@ -44,7 +44,7 @@ impl SidebarRow<'_> {
 
 fn sidebar_rows<'a>(
     state: &ShellRenderState<'a>,
-    config: &ClientShellConfig,
+    config: &'a ClientShellConfig,
     show_machines: bool,
 ) -> Vec<SidebarRow<'a>> {
     let endpoints = state.endpoints;

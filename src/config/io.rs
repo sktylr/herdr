@@ -259,8 +259,18 @@ fn read_config_observing_layers(
         .map_err(|err| format!("config parse error: could not merge config: {err}"))
 }
 
+fn config_key_parts(key: &str) -> impl Iterator<Item = &str> {
+    // The final segment of an icon key is the full reported agent ID.
+    let segments = if key.starts_with("ui.sidebar.agents.icons.") {
+        5
+    } else {
+        usize::MAX
+    };
+    key.splitn(segments, '.')
+}
+
 fn config_table_value<'a>(table: &'a toml::Table, key: &str) -> Option<&'a toml::Value> {
-    let mut parts = key.split('.');
+    let mut parts = config_key_parts(key);
     let mut value = table.get(parts.next()?)?;
     for part in parts {
         value = value.get(part)?;
@@ -269,8 +279,7 @@ fn config_table_value<'a>(table: &'a toml::Table, key: &str) -> Option<&'a toml:
 }
 
 fn config_json_value<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
-    key.split('.')
-        .try_fold(value, |value, part| value.get(part))
+    config_key_parts(key).try_fold(value, |value, part| value.get(part))
 }
 
 pub(crate) struct ConfigExplanation {
@@ -282,7 +291,7 @@ pub(crate) struct ConfigExplanation {
 pub(crate) fn explain_config_key(path: &Path, key: &str) -> Result<ConfigExplanation, String> {
     use serde_json::Value;
 
-    if key.split('.').any(str::is_empty) {
+    if config_key_parts(key).any(str::is_empty) {
         return Err("config key must be a non-empty dotted key".into());
     }
     let (canonical_key, alternate) = match ordinary_config_alias(key) {
@@ -1242,23 +1251,33 @@ delivery = "off"
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             &entry,
-            "config_file = [\"first.toml\", \"second.toml\"]\n[ui.toast]\ndelivery = \"herdr\"\n",
+            "config_file = [\"first.toml\", \"second.toml\"]\n[ui.toast]\ndelivery = \"herdr\"\n[ui.sidebar.agents.icons]\nclaude = \"◆\"\n",
         )
         .unwrap();
         std::fs::write(
             &first,
-            "[ui.toast]\ndelivery = \"terminal\"\n[advanced]\nscrollback_limit_bytes = 111\n",
+            "[ui.toast]\ndelivery = \"terminal\"\n[advanced]\nscrollback_limit_bytes = 111\n[ui.sidebar.agents.icons]\n\"my.harness.\" = \"♧\"\n",
         )
         .unwrap();
         std::fs::write(
             &second,
-            "[ui.toast]\ndelivery = \"system\"\n[advanced]\nscrollback_lines = 222\n",
+            "[ui.toast]\ndelivery = \"system\"\n[advanced]\nscrollback_lines = 222\n[ui.sidebar.agents.icons]\n\"my.harness.\" = \"◇\"\n",
         )
         .unwrap();
 
         let explanation = explain_config_key(&entry, "ui.toast.delivery").unwrap();
         assert_eq!(explanation.value, "system");
         assert_eq!(explanation.sources, [second.clone()]);
+
+        for (key, value, source) in [
+            ("ui.sidebar.agents.icons.my.harness.", "◇", &second),
+            ("ui.sidebar.agents.icons.claude", "◆", &entry),
+        ] {
+            let explanation = explain_config_key(&entry, key).unwrap();
+            assert_eq!(explanation.value, value);
+            assert_eq!(explanation.sources, std::slice::from_ref(source));
+        }
+        assert!(explain_config_key(&entry, "ui.sidebar.agents.icons").is_err());
 
         for key in [
             "advanced.scrollback_limit_bytes",
