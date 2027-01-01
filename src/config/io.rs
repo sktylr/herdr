@@ -1267,7 +1267,7 @@ delivery = "off"
 
         let explanation = explain_config_key(&entry, "ui.toast.delivery").unwrap();
         assert_eq!(explanation.value, "system");
-        assert_eq!(explanation.sources, [second.clone()]);
+        assert_eq!(explanation.sources, std::slice::from_ref(&second));
 
         for (key, value, source) in [
             ("ui.sidebar.agents.icons.my.harness.", "◇", &second),
@@ -1285,7 +1285,7 @@ delivery = "off"
         ] {
             let explanation = explain_config_key(&entry, key).unwrap();
             assert_eq!(explanation.value, 222);
-            assert_eq!(explanation.sources, [second.clone()]);
+            assert_eq!(explanation.sources, std::slice::from_ref(&second));
         }
 
         std::fs::write(
@@ -1295,7 +1295,7 @@ delivery = "off"
         .unwrap();
         let explanation = explain_config_key(&entry, "keys.zoom").unwrap();
         assert_eq!(explanation.value, "prefix+z");
-        assert_eq!(explanation.sources, [entry.clone()]);
+        assert_eq!(explanation.sources, std::slice::from_ref(&entry));
         assert_eq!(
             explain_config_key(&entry, "ui.pane_gaps").unwrap().value,
             true
@@ -1318,10 +1318,10 @@ delivery = "off"
         .unwrap();
         let explanation = explain_config_key(&entry, "ui.toast.delivery").unwrap();
         assert_eq!(explanation.value, "herdr");
-        assert_eq!(explanation.sources, [entry.clone()]);
+        assert_eq!(explanation.sources, std::slice::from_ref(&entry));
         let explanation = explain_config_key(&entry, "terminal.kitty_graphics").unwrap();
         assert_eq!(explanation.value, false);
-        assert_eq!(explanation.sources, [entry.clone()]);
+        assert_eq!(explanation.sources, std::slice::from_ref(&entry));
 
         std::fs::write(&entry, "config_file = [\"first.toml\", \"second.toml\"]\n[experimental]\nkitty_graphics = false\n").unwrap();
         std::fs::write(&first, "experimental = []\n").unwrap();
