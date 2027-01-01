@@ -23,18 +23,31 @@ fn notification_duration(kind: SemanticNotificationKind) -> std::time::Duration 
 
 impl ClientShellState {
     pub(super) fn retire_endpoint_notifications(&mut self, endpoint_id: &ClientEndpointId) {
+        self.quiet_workspaces.remove(endpoint_id);
+        self.clear_notifications_where(
+            |candidate_endpoint, _| candidate_endpoint == endpoint_id,
+            std::time::Instant::now(),
+        );
+    }
+
+    fn clear_notifications_where(
+        &mut self,
+        mut should_clear: impl FnMut(&ClientEndpointId, &SemanticNotification) -> bool,
+        now: std::time::Instant,
+    ) -> bool {
         self.pending_notifications
-            .retain(|pending| &pending.endpoint_id != endpoint_id);
+            .retain(|pending| !should_clear(&pending.endpoint_id, &pending.event));
         self.queued_notifications
-            .retain(|queued| &queued.endpoint_id != endpoint_id);
-        if self
+            .retain(|queued| !should_clear(&queued.endpoint_id, &queued.event));
+        let cleared_visible = self
             .visible_notification
             .as_ref()
-            .is_some_and(|visible| &visible.endpoint_id == endpoint_id)
-        {
+            .is_some_and(|visible| should_clear(&visible.endpoint_id, &visible.event));
+        if cleared_visible {
             self.visible_notification = None;
-            self.promote_queued_notification(std::time::Instant::now());
+            self.promote_queued_notification(now);
         }
+        cleared_visible
     }
 
     fn queue_visible_notification(
@@ -60,6 +73,65 @@ impl ClientShellState {
         notification.deadline = now + notification_duration(notification.event.kind);
         self.visible_notification = Some(notification);
         true
+    }
+
+    fn notification_is_quiet(
+        &self,
+        endpoint_id: &ClientEndpointId,
+        event: &SemanticNotification,
+    ) -> bool {
+        event.kind == SemanticNotificationKind::Finished
+            && event
+                .workspace_id
+                .as_deref()
+                .is_some_and(|workspace_id| self.workspace_is_quiet(endpoint_id, workspace_id))
+    }
+
+    pub(super) fn workspace_is_quiet(
+        &self,
+        endpoint_id: &ClientEndpointId,
+        workspace_id: &str,
+    ) -> bool {
+        self.quiet_workspaces
+            .get(endpoint_id)
+            .is_some_and(|workspaces| workspaces.contains(workspace_id))
+    }
+
+    pub(super) fn toggle_workspace_quiet(
+        &mut self,
+        endpoint_id: ClientEndpointId,
+        workspace_id: String,
+    ) {
+        let unquiet = self
+            .quiet_workspaces
+            .get_mut(&endpoint_id)
+            .is_some_and(|workspaces| workspaces.remove(&workspace_id));
+        if unquiet {
+            if self
+                .quiet_workspaces
+                .get(&endpoint_id)
+                .is_some_and(HashSet::is_empty)
+            {
+                self.quiet_workspaces.remove(&endpoint_id);
+            }
+        } else {
+            self.quiet_workspaces
+                .entry(endpoint_id.clone())
+                .or_default()
+                .insert(workspace_id.clone());
+            self.clear_notifications_where(
+                |candidate_endpoint, event| {
+                    candidate_endpoint == &endpoint_id
+                        && Self::finished_in_workspace(event, &workspace_id)
+                },
+                std::time::Instant::now(),
+            );
+        }
+    }
+
+    fn finished_in_workspace(event: &SemanticNotification, workspace_id: &str) -> bool {
+        event.kind == SemanticNotificationKind::Finished
+            && event.workspace_id.as_deref() == Some(workspace_id)
     }
 
     pub(super) fn focus_visible_notification(&mut self, outcome: &mut ClientShellInput) {
@@ -111,24 +183,16 @@ impl ClientShellState {
             .checked_add(std::time::Duration::from_secs(delay))
             .unwrap_or(now);
         let cleared_visible = event.pane_id.as_deref().is_some_and(|pane_id| {
-            self.visible_notification.as_ref().is_some_and(|visible| {
-                visible.endpoint_id == *endpoint_id
-                    && visible.event.pane_id.as_deref() == Some(pane_id)
-            })
+            self.clear_notifications_where(
+                |candidate_endpoint, candidate| {
+                    candidate_endpoint == endpoint_id
+                        && candidate.pane_id.as_deref() == Some(pane_id)
+                },
+                now,
+            )
         });
-        if let Some(pane_id) = event.pane_id.as_deref() {
-            self.pending_notifications.retain(|pending| {
-                pending.endpoint_id != *endpoint_id
-                    || pending.event.pane_id.as_deref() != Some(pane_id)
-            });
-            self.queued_notifications.retain(|queued| {
-                queued.endpoint_id != *endpoint_id
-                    || queued.event.pane_id.as_deref() != Some(pane_id)
-            });
-            if cleared_visible {
-                self.visible_notification = None;
-                self.promote_queued_notification(now);
-            }
+        if self.notification_is_quiet(endpoint_id, &event) {
+            return (Vec::new(), cleared_visible);
         }
         // Completion evidence is advisory. A Finished effect is valid only while the
         // client-projected pane remains Done, even when delivery is immediate.

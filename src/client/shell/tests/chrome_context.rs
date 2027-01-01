@@ -308,6 +308,32 @@ fn context_menus_capture_stable_targets_and_route_actions() {
     assert!(workspace_items
         .iter()
         .any(|item| item.action == ClientContextMenuAction::NewWorktree));
+    let quiet_index = workspace_items
+        .iter()
+        .position(|item| item.action == ClientContextMenuAction::ToggleWorkspaceQuiet)
+        .expect("quiet workspace action");
+    assert_eq!(workspace_items[quiet_index].label, "Quiet space");
+    state.activate_context_menu_item(quiet_index, &mut ClientShellInput::default());
+    assert!(state.workspace_is_quiet(&ClientEndpointId::Local, "ws_1"));
+    state.open_workspace_context_menu("ws_1".into(), 0, 0);
+    let unquiet_index = match state.overlay.as_ref() {
+        Some(ClientShellOverlay::ContextMenu(menu)) => menu
+            .items()
+            .iter()
+            .position(|item| item.action == ClientContextMenuAction::ToggleWorkspaceQuiet)
+            .expect("unquiet workspace action"),
+        _ => panic!("workspace context menu"),
+    };
+    assert_eq!(
+        match state.overlay.as_ref() {
+            Some(ClientShellOverlay::ContextMenu(menu)) => menu.items()[unquiet_index].label,
+            _ => panic!("workspace context menu"),
+        },
+        "Unquiet space"
+    );
+    state.activate_context_menu_item(unquiet_index, &mut ClientShellInput::default());
+    assert!(!state.workspace_is_quiet(&ClientEndpointId::Local, "ws_1"));
+    state.open_workspace_context_menu("ws_1".into(), 0, 0);
     state.compose(106, 20).expect("workspace context menu");
     let rename = state.hits.context_menu_rows[0].0;
     state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {

@@ -1712,3 +1712,99 @@ fn semantic_notifications_use_client_policy_and_stable_navigation_targets() {
     assert!(state.visible_notification.is_none());
     assert_eq!(state.pending_notifications.len(), 1);
 }
+
+#[test]
+fn quiet_workspace_removes_only_finished_notifications_and_blocks_new_ones() {
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    let now = std::time::Instant::now();
+    let finished = |workspace: &str| SemanticNotification {
+        kind: SemanticNotificationKind::Finished,
+        title: "codex finished".into(),
+        body: None,
+        sound: Some(SemanticNotificationSound::Done),
+        agent: Some("codex".into()),
+        workspace_id: Some(workspace.into()),
+        tab_id: None,
+        pane_id: Some("pane_1".into()),
+        position: None,
+    };
+    let attention = SemanticNotification {
+        kind: SemanticNotificationKind::NeedsAttention,
+        title: "blocked".into(),
+        body: None,
+        sound: None,
+        agent: None,
+        workspace_id: Some("ws_quiet".into()),
+        tab_id: None,
+        pane_id: Some("pane_2".into()),
+        position: None,
+    };
+    state.visible_notification = Some(ClientVisibleNotification {
+        endpoint_id: ClientEndpointId::Local,
+        event: finished("ws_quiet"),
+        deadline: now + std::time::Duration::from_secs(5),
+    });
+    state
+        .queued_notifications
+        .push_back(ClientVisibleNotification {
+            endpoint_id: ClientEndpointId::Local,
+            event: finished("ws_quiet"),
+            deadline: now,
+        });
+    state
+        .queued_notifications
+        .push_back(ClientVisibleNotification {
+            endpoint_id: ClientEndpointId::Local,
+            event: attention,
+            deadline: now,
+        });
+    state.pending_notifications.push(ClientPendingNotification {
+        endpoint_id: ClientEndpointId::Local,
+        event: finished("ws_quiet"),
+        deadline: now + std::time::Duration::from_secs(1),
+        expires_at: now + std::time::Duration::from_secs(2),
+        validate_state: false,
+    });
+
+    state.toggle_workspace_quiet(ClientEndpointId::Local, "ws_quiet".into());
+    assert_eq!(state.pending_notifications.len(), 0);
+    assert!(matches!(state.visible_notification.as_ref(),
+        Some(notification) if notification.event.kind == SemanticNotificationKind::NeedsAttention));
+    assert!(state.queued_notifications.is_empty());
+    let (effects, repaint) =
+        state.receive_notification(&ClientEndpointId::Local, finished("ws_quiet"), now);
+    assert!(effects.is_empty());
+    assert!(!repaint);
+    assert!(state
+        .visible_notification
+        .as_ref()
+        .is_some_and(|notification| {
+            notification.event.kind == SemanticNotificationKind::NeedsAttention
+        }));
+    state.visible_notification = Some(ClientVisibleNotification {
+        endpoint_id: ClientEndpointId::Local,
+        event: SemanticNotification {
+            kind: SemanticNotificationKind::NeedsAttention,
+            title: "same pane blocked".into(),
+            body: None,
+            sound: None,
+            agent: None,
+            workspace_id: Some("ws_quiet".into()),
+            tab_id: None,
+            pane_id: Some("pane_1".into()),
+            position: None,
+        },
+        deadline: now + std::time::Duration::from_secs(5),
+    });
+    let (effects, repaint) =
+        state.receive_notification(&ClientEndpointId::Local, finished("ws_quiet"), now);
+    assert!(effects.is_empty());
+    assert!(repaint);
+    assert!(state.visible_notification.is_none());
+    state.config.toast_delay_seconds = 1;
+    state.receive_notification(&ClientEndpointId::Local, finished("ws_quiet"), now);
+    assert!(state.pending_notifications.is_empty());
+    state.toggle_workspace_quiet(ClientEndpointId::Local, "ws_quiet".into());
+    state.receive_notification(&ClientEndpointId::Local, finished("ws_quiet"), now);
+    assert_eq!(state.pending_notifications.len(), 1);
+}

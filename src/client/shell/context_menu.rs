@@ -5,7 +5,7 @@ impl ClientContextMenuOverlay {
         use ClientContextMenuAction as Action;
 
         let item = |label, action| ClientContextMenuItem { label, action };
-        match &self.target {
+        let mut items = match &self.target {
             ClientContextMenuTarget::Workspace { is_git: false, .. } => {
                 vec![item("Rename", Action::Rename), item("Close", Action::Close)]
             }
@@ -82,7 +82,18 @@ impl ClientContextMenuOverlay {
                 ]);
                 items
             }
+        };
+        if let ClientContextMenuTarget::Workspace { quiet, .. } = &self.target {
+            items.push(item(
+                if *quiet {
+                    "Unquiet space"
+                } else {
+                    "Quiet space"
+                },
+                Action::ToggleWorkspaceQuiet,
+            ));
         }
+        items
     }
 }
 
@@ -111,9 +122,13 @@ impl ClientShellState {
         let collapsed = worktree.is_some_and(|worktree| {
             self.group_is_collapsed(&self.active_endpoint_id, &worktree.key)
         });
+        let endpoint_id = self.active_endpoint_id.clone();
+        let quiet = self.workspace_is_quiet(&endpoint_id, &workspace_id);
         self.overlay = Some(ClientShellOverlay::ContextMenu(ClientContextMenuOverlay {
             target: ClientContextMenuTarget::Workspace {
+                endpoint_id,
                 workspace_id,
+                quiet,
                 is_git: worktree.is_some() || workspace.branch.is_some(),
                 is_linked_worktree: worktree.is_some_and(|worktree| worktree.is_linked_worktree),
                 has_worktree_children,
@@ -196,10 +211,17 @@ impl ClientShellState {
         };
         match menu.target {
             ClientContextMenuTarget::Workspace {
+                endpoint_id,
                 workspace_id,
                 close_group,
                 ..
-            } => self.activate_workspace_context_action(workspace_id, close_group, action, outcome),
+            } => self.activate_workspace_context_action(
+                endpoint_id,
+                workspace_id,
+                close_group,
+                action,
+                outcome,
+            ),
             ClientContextMenuTarget::Tab {
                 tab_id,
                 workspace_id,
@@ -230,6 +252,7 @@ impl ClientShellState {
 
     fn activate_workspace_context_action(
         &mut self,
+        endpoint_id: ClientEndpointId,
         workspace_id: String,
         close_group: bool,
         action: ClientContextMenuAction,
@@ -238,6 +261,9 @@ impl ClientShellState {
         use crate::input::KeybindAction;
 
         match action {
+            ClientContextMenuAction::ToggleWorkspaceQuiet => {
+                self.toggle_workspace_quiet(endpoint_id, workspace_id);
+            }
             ClientContextMenuAction::Rename => {
                 let label = self
                     .snapshot

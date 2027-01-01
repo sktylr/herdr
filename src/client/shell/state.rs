@@ -527,12 +527,15 @@ pub(super) enum ClientContextMenuAction {
     ToggleRightClickPassthrough,
     ClosePane,
     MarkAgentUnread,
+    ToggleWorkspaceQuiet,
 }
 
 #[derive(Debug)]
 pub(super) enum ClientContextMenuTarget {
     Workspace {
+        endpoint_id: ClientEndpointId,
         workspace_id: String,
+        quiet: bool,
         is_git: bool,
         is_linked_worktree: bool,
         has_worktree_children: bool,
@@ -949,6 +952,7 @@ pub(crate) struct ClientShellState {
     pub(super) pending_notifications: Vec<ClientPendingNotification>,
     pub(super) visible_notification: Option<ClientVisibleNotification>,
     pub(super) queued_notifications: VecDeque<ClientVisibleNotification>,
+    pub(super) quiet_workspaces: HashMap<ClientEndpointId, HashSet<String>>,
     pub(super) endpoint_notice_seen: HashSet<ClientEndpointNoticeKey>,
     pub(super) visible_endpoint_notice: Option<ClientVisibleEndpointNotice>,
     pub(super) outer_focused: Option<bool>,
@@ -1109,6 +1113,7 @@ impl ClientShellState {
             pending_notifications: Vec::new(),
             visible_notification: None,
             queued_notifications: VecDeque::new(),
+            quiet_workspaces: HashMap::new(),
             endpoint_notice_seen: HashSet::new(),
             visible_endpoint_notice: None,
             outer_focused: None,
